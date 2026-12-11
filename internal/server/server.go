@@ -198,7 +198,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/lease/heartbeat", s.requireAuth(s.handleLeaseHeartbeat))
 	mux.HandleFunc("/api/lease/stop", s.requireAuth(s.handleLeaseStop))
 	mux.HandleFunc("/stream/", s.requireAuth(s.handleStream))
-	mux.HandleFunc("/downloads/", s.requireAuth(s.handleDownloads))
+	mux.HandleFunc("/downloads/", func(w http.ResponseWriter, r *http.Request) {
+		name := filepath.Base(strings.TrimPrefix(r.URL.Path, "/downloads/"))
+		if strings.HasPrefix(name, "cloudlatch-cli-") {
+			s.handleDownloads(w, r)
+			return
+		}
+		s.requireAuth(s.handleDownloads)(w, r)
+	})
 
 	// Embedded Liquid Glass UI
 	mux.HandleFunc("/", s.handleIndex)

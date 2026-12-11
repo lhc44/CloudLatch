@@ -493,7 +493,19 @@
 
     <!-- Ops C: External ADB CLI -->
     <div id="ops-cli" class="hidden" style="margin-top:14px;display:flex;flex-direction:column;gap:12px;">
-      <div class="meta-line">在外部电脑运行单文件 <code>cloudlatch-cli</code>（平时静默监听 0 流量，执行 <code>adb connect</code> 时按需走 Cloudflare 443 WSS 建连，空闲自动断联）：</div>
+      <div class="sub-card">
+        <div class="sub-title" style="flex-wrap:wrap;gap:8px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span>AI 助手一键接入（免 Token · 网页审批即通）</span>
+            <span class="badge sky">复制发给 AI 即可自动下载并建连</span>
+          </div>
+          <button class="btn btn-sm btn-primary" id="copyAiPromptBtn">复制发给 AI</button>
+        </div>
+        <div class="meta-line">不含任何密钥或密码；AI 运行 <code>cloudlatch-cli</code> 发起连接后，你只需在「访客审批」点击批准，AI 即可通过标准 <code>adb</code> 操作手机。</div>
+        <textarea id="aiPromptBox" rows="9" readonly style="width:100%;font-family:var(--mono);font-size:12px;line-height:1.5;resize:vertical;"></textarea>
+      </div>
+
+      <div class="meta-line">手动接入命令（<code>cloudlatch-cli</code> 平时静默监听 0 流量，执行 <code>adb connect</code> 时按需走 Cloudflare 443 WSS 建连，空闲自动断联）：</div>
       <div class="code-box">
         <span id="cliCmdText">-</span>
         <button class="btn btn-sm" onclick="copyText(document.getElementById('cliCmdText').textContent)">复制</button>
@@ -709,7 +721,9 @@ function renderAll() {
   $('setPublicUrl').value = cfg.public_url || location.origin;
 
   const pubUrl = cfg.public_url || location.origin;
+  const idleSec = cfg.adb_idle_timeout_sec || 60;
   $('cliCmdText').textContent = `cloudlatch-cli -server ${pubUrl} -device ${currentDeviceId || '<设备ID>'} -listen 127.0.0.1:15555`;
+  $('aiPromptBox').value = buildAIPrompt(pubUrl, currentDeviceId || '<设备ID>', idleSec);
 
   // Render downloads
   const dls = state.downloads || [];
@@ -733,6 +747,7 @@ function renderAll() {
           <div class="meta-line" style="margin-top:4px;">Token: ${d.token.slice(0, 10)}...</div>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button class="btn btn-sm btn-primary" onclick="copyDeviceAIPrompt('${d.id}')">复制发给 AI</button>
           <button class="btn btn-sm btn-sky" onclick="copyText('${agentCmd.replace(/'/g, "\\'")}')">复制手机端命令</button>
           <button class="btn btn-sm" onclick="toggleDeviceADB('${d.id}', ${!d.adb_enabled})">${d.adb_enabled ? '外部ADB: 开' : '外部ADB: 关'}</button>
           <button class="btn btn-sm" onclick="toggleDevicePause('${d.id}', ${!d.paused})">${d.paused ? '恢复' : '暂停'}</button>
@@ -762,6 +777,51 @@ function renderAll() {
         <button class="btn btn-sm" onclick="deleteVisitor('${v.id}')">删除</button>
       </div>
     </div>`).join('') : '<div class="meta-line">暂无外部 ADB 访客申请</div>';
+}
+
+$('copyAiPromptBtn').addEventListener('click', () => {
+  copyText($('aiPromptBox').value);
+});
+
+function buildAIPrompt(pubUrl, devId, idleSec) {
+  const base = (pubUrl || location.origin).replace(/\/+$/, '');
+  return [
+    `# CloudLatch 远程 Android ADB 接入指引（无需密码/Token，网页审批即通）`,
+    ``,
+    `- 网关地址: ${base}`,
+    `- 目标设备 ID: ${devId}`,
+    `- 本地 ADB 桥接端口: 127.0.0.1:15555`,
+    `- 空闲自动断联: ${idleSec} 秒（平时 0 流量，下次 adb connect 自动重连）`,
+    ``,
+    `## 请按以下 4 步自动完成连接：`,
+    `1. **下载单文件桥接工具 cloudlatch-cli**（免安装、无需登录，按当前系统选择）：`,
+    `   - Linux x64:`,
+    `     curl -fsSL ${base}/downloads/cloudlatch-cli-linux-amd64 -o cloudlatch-cli && chmod +x cloudlatch-cli`,
+    `   - macOS Apple Silicon (arm64):`,
+    `     curl -fsSL ${base}/downloads/cloudlatch-cli-darwin-arm64 -o cloudlatch-cli && chmod +x cloudlatch-cli`,
+    `   - macOS Intel (amd64):`,
+    `     curl -fsSL ${base}/downloads/cloudlatch-cli-darwin-amd64 -o cloudlatch-cli && chmod +x cloudlatch-cli`,
+    `   - Windows x64 (PowerShell):`,
+    `     curl.exe -fsSL ${base}/downloads/cloudlatch-cli-windows-amd64.exe -o cloudlatch-cli.exe`,
+    `   - 备用 GitHub Releases: https://github.com/lhc44/CloudLatch/releases/latest`,
+    ``,
+    `2. **后台启动本地桥接（自动生成 Ed25519 公钥指纹，-name 建议写你的助手名）**：`,
+    `   ./cloudlatch-cli -server ${base} -device ${devId} -listen 127.0.0.1:15555 -name "AI-Agent"`,
+    ``,
+    `3. **发起首次连接并等待管理员审批**：`,
+    `   执行: adb connect 127.0.0.1:15555`,
+    `   首次连接会在管理员网页「访客审批」生成一条待审批记录。若连接被拒绝或日志显示 pending，请把你的本机指纹告知用户，请用户在 ${base} -> 运维与接入中心 -> 访客审批 点击「永久批准」或「单次批准」。`,
+    ``,
+    `4. **审批通过后验证并使用标准 ADB**：`,
+    `   adb connect 127.0.0.1:15555 && adb -s 127.0.0.1:15555 shell getprop ro.product.model`,
+    `   之后即可正常使用 adb -s 127.0.0.1:15555 执行截图、点击、安装 APK、查看日志等所有标准 ADB 操作。`,
+  ].join('\n');
+}
+
+function copyDeviceAIPrompt(devId) {
+  const cfg = state.settings || {};
+  const pubUrl = cfg.public_url || location.origin;
+  copyText(buildAIPrompt(pubUrl, devId, cfg.adb_idle_timeout_sec || 60));
 }
 
 $('deviceSelect').addEventListener('change', e => {
