@@ -175,7 +175,7 @@
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 6px;
     border: 1px solid var(--glass-border); background: var(--glass-pill);
-    color: var(--text); border-radius: var(--r-inner); padding: 8px 14px;
+    color: var(--text); text-decoration: none; border-radius: var(--r-inner); padding: 8px 14px;
     font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap; flex-shrink: 0; transition: all .18s var(--spring);
     box-shadow: var(--glass-inset);
   }
@@ -238,6 +238,7 @@
     background: rgba(5, 7, 12, 0.76); backdrop-filter: blur(10px); color: rgba(255, 255, 255, 0.95);
   }
   .video-overlay.hidden { display: none; }
+  .video-overlay .meta-line { color: rgba(230, 237, 255, 0.74); }
 
   .side-panel { display: flex; flex-direction: column; gap: 12px; }
   .sub-card {

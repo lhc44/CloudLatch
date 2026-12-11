@@ -1,6 +1,6 @@
 module github.com/lhc44/CloudLatch
 
-go 1.22.10
+go 1.22.2
 
 require (
 	github.com/gorilla/websocket v1.5.3
