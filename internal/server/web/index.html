@@ -948,17 +948,49 @@ async function startMedia(kind) {
       const sb = ms.addSourceBuffer(mime);
       sb.mode = 'sequence';
       L.sb = sb;
+      const chaseLive = () => {
+        if (!L.active || kind === 'mic' || el.buffered.length === 0) return;
+        const end = el.buffered.end(el.buffered.length - 1);
+        const lag = end - el.currentTime;
+        if (lag > 0.40) {
+          el.currentTime = Math.max(0, end - 0.04);
+          el.playbackRate = 1.0;
+        } else if (lag > 0.16) {
+          el.playbackRate = 1.15;
+        } else if (el.playbackRate !== 1.0) {
+          el.playbackRate = 1.0;
+        }
+      };
       const pump = () => {
-        if (!L.active || sb.updating || L.queue.length === 0) return;
-        try {
-          sb.appendBuffer(L.queue.shift());
-          if (el.buffered.length > 0) {
-            const end = el.buffered.end(el.buffered.length - 1);
-            if (end - el.currentTime > 1.2) el.currentTime = end - 0.12;
+        if (!L.active || sb.updating) return;
+        if (el.buffered.length > 0) {
+          const start = el.buffered.start(0);
+          const safeEnd = el.currentTime - 8;
+          if (safeEnd > start + 4) {
+            try { sb.remove(start, safeEnd); return; } catch {}
           }
+        }
+        if (L.queue.length === 0) return;
+        try {
+          // Coalesce queued chunks into one append to minimize MSE overhead
+          let chunk;
+          if (L.queue.length === 1) {
+            chunk = L.queue.shift();
+          } else {
+            let total = 0;
+            for (const c of L.queue) total += c.length;
+            chunk = new Uint8Array(total);
+            let off = 0;
+            while (L.queue.length) {
+              const c = L.queue.shift();
+              chunk.set(c, off);
+              off += c.length;
+            }
+          }
+          sb.appendBuffer(chunk);
         } catch (err) { console.warn('appendBuffer', err); }
       };
-      sb.addEventListener('updateend', pump);
+      sb.addEventListener('updateend', () => { chaseLive(); pump(); });
 
       const res = await fetch(`/stream/${encodeURIComponent(currentDeviceId)}/${kind}${qs}`, { signal: L.ctrl.signal });
       if (!res.ok) {

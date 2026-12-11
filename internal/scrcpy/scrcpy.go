@@ -251,7 +251,7 @@ func (s *Session) StartScreen(prof VideoProfile) error {
 		fmt.Sprintf("max_size=%d", prof.MaxSize),
 		fmt.Sprintf("max_fps=%d", prof.FPS),
 		fmt.Sprintf("video_bit_rate=%d", prof.Bitrate),
-		"video_codec_options=i-frame-interval=2",
+		"video_codec_options=i-frame-interval=1",
 		"log_level=error",
 	}, true, false)
 }
@@ -276,7 +276,7 @@ func (s *Session) StartCamera(facing string, prof VideoProfile) error {
 		"control=false",
 		fmt.Sprintf("max_size=%d", camSize),
 		fmt.Sprintf("video_bit_rate=%d", prof.Bitrate),
-		"video_codec_options=i-frame-interval=2",
+		"video_codec_options=i-frame-interval=1",
 		"log_level=error",
 	}, false, false)
 }
