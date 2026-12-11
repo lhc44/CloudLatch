@@ -469,6 +469,20 @@ func (s *Server) handleDeviceAction(w http.ResponseWriter, r *http.Request) {
 		s.broadcast("state", nil)
 		writeJSON(w, http.StatusOK, dev)
 
+	case "reauth":
+		s.stopDeviceLeases(id, "")
+		authorized, msg, err := s.ADB.ReauthDevice(id)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		s.broadcast("state", nil)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":         true,
+			"authorized": authorized,
+			"message":    msg,
+		})
+
 	case "adb-toggle":
 		var req struct {
 			Enabled bool `json:"enabled"`
@@ -779,6 +793,10 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		sess.Close()
 		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	if r.Context().Err() != nil {
+		sess.Close()
 		return
 	}
 

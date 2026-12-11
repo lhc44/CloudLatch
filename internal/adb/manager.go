@@ -153,6 +153,42 @@ func (m *Manager) DisconnectADB(serial string) {
 	_, _ = m.runADB(3*time.Second, "", "disconnect", serial)
 }
 
+// ReauthDevice resets the isolated ADB transport for a device and reconnects to re-trigger
+// the Android USB debugging authorization prompt if the user previously dismissed it.
+func (m *Manager) ReauthDevice(deviceID string) (bool, string, error) {
+	dev, ok := m.Store.GetDevice(deviceID)
+	if !ok {
+		return false, "", store.ErrNotFound
+	}
+	if dev.Paused {
+		return false, "", tunnel.ErrDevicePaused
+	}
+	sess, err := m.Hub.Get(deviceID)
+	if err != nil {
+		return false, "", err
+	}
+	serial := sess.LoopbackAddr
+	_, _ = m.runADB(4*time.Second, "", "disconnect")
+	_, _ = m.runADB(4*time.Second, "", "kill-server")
+	_, _ = m.runADB(6*time.Second, "", "start-server")
+	out, connErr := m.runADB(8*time.Second, "", "connect", serial)
+	if connErr != nil || strings.Contains(out, "failed to authenticate") || strings.Contains(out, "unauthorized") {
+		return false, "已重新触发手机端 USB 调试授权弹窗，请在手机屏幕勾选「一律允许」并点击确定", nil
+	}
+	devOut, _ := m.runADB(4*time.Second, "", "devices")
+	for _, line := range strings.Split(devOut, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), serial) {
+			if strings.Contains(line, "unauthorized") {
+				return false, "已重新触发手机端 USB 调试授权弹窗，请在手机屏幕勾选「一律允许」并点击确定", nil
+			}
+			if strings.Contains(line, "\tdevice") || strings.HasSuffix(strings.TrimSpace(line), " device") {
+				return true, "ADB 已授权就绪，可直接开启投屏与控制", nil
+			}
+		}
+	}
+	return false, "已重置 ADB 连接，请查看手机屏幕是否弹出调试授权提示", nil
+}
+
 var allowedKeys = map[string]string{
 	"wake":  "KEYCODE_WAKEUP",
 	"sleep": "KEYCODE_SLEEP",

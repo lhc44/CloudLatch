@@ -381,7 +381,10 @@
         <div class="sub-card">
           <div class="sub-title">
             <span>手机状态（按需探测）</span>
-            <button class="btn btn-sm" id="probeStatusBtn">刷新</button>
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-sm" id="reauthBtn" title="重置 ADB 连接并重新触发手机调试授权弹窗">重新授权</button>
+              <button class="btn btn-sm" id="probeStatusBtn">刷新</button>
+            </div>
           </div>
           <div id="phoneStatusBox" class="meta-line">点击刷新读取电量、温度与亮屏状态</div>
         </div>
@@ -572,9 +575,9 @@ let camRotation = 0, camMirror = false;
 let micAllowBg = false;
 
 const leases = {
-  screen: { id: null, ctrl: null, ms: null, sb: null, queue: [], active: false, autoPaused: false },
-  camera: { id: null, ctrl: null, ms: null, sb: null, queue: [], active: false, autoPaused: false },
-  mic:    { id: null, ctrl: null, ms: null, sb: null, queue: [], active: false, autoPaused: false },
+  screen: { id: null, ctrl: null, ms: null, sb: null, queue: [], active: false, ready: false, autoPaused: false },
+  camera: { id: null, ctrl: null, ms: null, sb: null, queue: [], active: false, ready: false, autoPaused: false },
+  mic:    { id: null, ctrl: null, ms: null, sb: null, queue: [], active: false, ready: false, autoPaused: false },
 };
 
 function toast(msg) {
@@ -750,6 +753,7 @@ function renderAll() {
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <button class="btn btn-sm btn-primary" onclick="copyDeviceAIPrompt('${d.id}')">复制发给 AI</button>
+          <button class="btn btn-sm" onclick="reauthDevice('${d.id}')">重新授权 ADB</button>
           <button class="btn btn-sm btn-sky" onclick="copyText('${agentCmd.replace(/'/g, "\\'")}')">复制手机端命令</button>
           <button class="btn btn-sm" onclick="toggleDeviceADB('${d.id}', ${!d.adb_enabled})">${d.adb_enabled ? '外部ADB: 开' : '外部ADB: 关'}</button>
           <button class="btn btn-sm" onclick="toggleDevicePause('${d.id}', ${!d.paused})">${d.paused ? '恢复' : '暂停'}</button>
@@ -893,6 +897,7 @@ async function startMedia(kind) {
   const L = leases[kind];
   L.id = `${kind}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,6)}`;
   L.active = true;
+  L.ready = false;
   L.autoPaused = false;
   L.queue = [];
   L.ctrl = new AbortController();
@@ -952,6 +957,7 @@ async function startMedia(kind) {
         const cleanErr = (!rawErr || rawErr.startsWith('<')) ? `HTTP ${res.status}` : rawErr.slice(0, 180);
         throw new Error(cleanErr);
       }
+      L.ready = true;
       el.play().catch(() => {});
 
       const reader = res.body.getReader();
@@ -977,6 +983,7 @@ function stopMedia(kind, notifyServer = true, autoPausedMsg = '') {
   const L = leases[kind];
   const oldId = L.id;
   L.active = false;
+  L.ready = false;
   L.id = null;
   L.queue = [];
   if (L.ctrl) { try { L.ctrl.abort(); } catch {} L.ctrl = null; }
@@ -1049,14 +1056,15 @@ function sendHeartbeats() {
   const visible = document.visibilityState === 'visible';
   for (const kind of ['screen', 'camera', 'mic']) {
     const L = leases[kind];
-    if (!L.active || !L.id) continue;
+    if (!L.active || !L.ready || !L.id) continue;
+    const sentId = L.id;
     fetch('/api/lease/heartbeat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ lease_id: L.id, visible, allow_bg: kind === 'mic' && micAllowBg }),
+      body: JSON.stringify({ lease_id: sentId, visible, allow_bg: kind === 'mic' && micAllowBg }),
       keepalive: true,
     }).then(r => {
-      if (r.status === 410 && L.active) {
+      if (r.status === 410 && L.active && L.id === sentId) {
         stopMedia(kind, false, '标签页在后台超过缓冲时间，已自动释放流量，点击即可秒恢复');
       }
     }).catch(() => {});
@@ -1119,6 +1127,18 @@ async function sendKey(key) {
   try { await api(`/api/devices/${currentDeviceId}/key`, { method: 'POST', body: JSON.stringify({ key }) }); }
   catch (e) { toast(e.message); }
 }
+
+async function reauthDevice(id) {
+  if (!id) return;
+  toast('正在重置 ADB 并重新触发授权...');
+  try {
+    const r = await api(`/api/devices/${encodeURIComponent(id)}/reauth`, { method: 'POST' });
+    toast(r.message || '已重新触发授权');
+    await refreshState();
+  } catch (e) { toast(e.message); }
+}
+
+$('reauthBtn').addEventListener('click', () => reauthDevice(currentDeviceId));
 
 $('probeStatusBtn').addEventListener('click', async () => {
   if (!currentDeviceId) return;
