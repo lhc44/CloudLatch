@@ -1,0 +1,56 @@
+name: Build & Release CloudLatch
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Go 1.22
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Run Go Tests & Cross-Compile Binaries
+        run: make all
+
+      - name: Build Non-Root Android Bridge APK (ARM64)
+        run: |
+          PLATFORM=$(ls -1 "${ANDROID_HOME}/platforms" | sort -V | tail -n 1)
+          BT=$(ls -1 "${ANDROID_HOME}/build-tools" | sort -V | tail -n 1)
+          python3 android/apk/build.py \
+            --sdk "${ANDROID_HOME}" \
+            --java "${JAVA_HOME}" \
+            --agent-bin dist/cloudlatch-agent-android-arm64 \
+            --platform "${PLATFORM}" \
+            --build-tools "${BT}" \
+            --keystore /tmp/cloudlatch-debug.jks \
+            --debug \
+            --out dist/CloudLatch-Bridge-arm64.apk
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudlatch-dist
+          path: dist/*
+
+      - name: Attach Assets to Tag Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*

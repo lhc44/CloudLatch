@@ -1,0 +1,291 @@
+package store
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+var (
+	ErrNotFound = errors.New("not found")
+	ErrConflict = errors.New("already exists")
+)
+
+type Device struct {
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	Token          string `json:"token"`
+	Paused         bool   `json:"paused"`
+	ADBEnabled     bool   `json:"adb_enabled"`
+	Model          string `json:"model,omitempty"`
+	AndroidVersion string `json:"android_version,omitempty"`
+	LastSeen       int64  `json:"last_seen"`
+	CreatedAt      int64  `json:"created_at"`
+}
+
+type Visitor struct {
+	ID          string `json:"id"`
+	Fingerprint string `json:"fingerprint"`
+	PublicKey   string `json:"public_key"`
+	Hostname    string `json:"hostname"`
+	RemoteIP    string `json:"remote_ip"`
+	DeviceID    string `json:"device_id"`
+	Status      string `json:"status"` // pending, approved, revoked
+	Mode        string `json:"mode"`   // permanent, once
+	CreatedAt   int64  `json:"created_at"`
+	UpdatedAt   int64  `json:"updated_at"`
+	LastUsedAt  int64  `json:"last_used_at"`
+}
+
+type Settings struct {
+	ADBIdleTimeoutSec int    `json:"adb_idle_timeout_sec"` // default 60
+	WebBgCutoffSec    int    `json:"web_bg_cutoff_sec"`    // default 15
+	WebFgCapMin       int    `json:"web_fg_cap_min"`       // default 30 (0 = unlimited)
+	PublicURL         string `json:"public_url"`           // e.g. https://phone.spacesi.dpdns.org
+	AdminPassHash     string `json:"admin_pass_hash,omitempty"`
+	CookieSecret      string `json:"cookie_secret,omitempty"`
+}
+
+type persistedData struct {
+	Devices  map[string]*Device  `json:"devices"`
+	Visitors map[string]*Visitor `json:"visitors"`
+	Settings Settings            `json:"settings"`
+}
+
+type Store struct {
+	mu   sync.RWMutex
+	path string
+	data persistedData
+}
+
+func RandomHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func Open(path string) (*Store, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+	s := &Store{
+		path: path,
+		data: persistedData{
+			Devices:  map[string]*Device{},
+			Visitors: map[string]*Visitor{},
+			Settings: Settings{
+				ADBIdleTimeoutSec: 60,
+				WebBgCutoffSec:    15,
+				WebFgCapMin:       30,
+			},
+		},
+	}
+	raw, err := os.ReadFile(path)
+	if err == nil && len(raw) > 0 {
+		_ = json.Unmarshal(raw, &s.data)
+		if s.data.Devices == nil {
+			s.data.Devices = map[string]*Device{}
+		}
+		if s.data.Visitors == nil {
+			s.data.Visitors = map[string]*Visitor{}
+		}
+	}
+	if s.data.Settings.ADBIdleTimeoutSec <= 0 {
+		s.data.Settings.ADBIdleTimeoutSec = 60
+	}
+	if s.data.Settings.WebBgCutoffSec <= 0 {
+		s.data.Settings.WebBgCutoffSec = 15
+	}
+	if s.data.Settings.CookieSecret == "" {
+		s.data.Settings.CookieSecret = RandomHex(32)
+		_ = s.saveLocked()
+	}
+	return s, nil
+}
+
+func (s *Store) saveLocked() error {
+	raw, err := json.MarshalIndent(s.data, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := s.path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.path)
+}
+
+func (s *Store) Settings() Settings {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.data.Settings
+}
+
+func (s *Store) UpdateSettings(fn func(*Settings)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fn(&s.data.Settings)
+	return s.saveLocked()
+}
+
+func (s *Store) ListDevices() []Device {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]Device, 0, len(s.data.Devices))
+	for _, d := range s.data.Devices {
+		out = append(out, *d)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt < out[j].CreatedAt })
+	return out
+}
+
+func (s *Store) GetDevice(id string) (Device, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	d, ok := s.data.Devices[id]
+	if !ok {
+		return Device{}, false
+	}
+	return *d, true
+}
+
+func (s *Store) CreateDevice(id, name string) (Device, error) {
+	id = strings.TrimSpace(id)
+	name = strings.TrimSpace(name)
+	if id == "" {
+		id = "dev-" + RandomHex(4)
+	}
+	if name == "" {
+		name = id
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.data.Devices[id]; exists {
+		return Device{}, ErrConflict
+	}
+	now := time.Now().Unix()
+	d := &Device{
+		ID:         id,
+		Name:       name,
+		Token:      RandomHex(24),
+		Paused:     false,
+		ADBEnabled: true,
+		CreatedAt:  now,
+	}
+	s.data.Devices[id] = d
+	if err := s.saveLocked(); err != nil {
+		return Device{}, err
+	}
+	return *d, nil
+}
+
+func (s *Store) UpdateDevice(id string, fn func(*Device)) (Device, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, ok := s.data.Devices[id]
+	if !ok {
+		return Device{}, ErrNotFound
+	}
+	fn(d)
+	if err := s.saveLocked(); err != nil {
+		return Device{}, err
+	}
+	return *d, nil
+}
+
+func (s *Store) DeleteDevice(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.data.Devices[id]; !ok {
+		return ErrNotFound
+	}
+	delete(s.data.Devices, id)
+	return s.saveLocked()
+}
+
+func visitorKey(deviceID, fingerprint string) string {
+	return deviceID + ":" + fingerprint
+}
+
+func (s *Store) ListVisitors() []Visitor {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]Visitor, 0, len(s.data.Visitors))
+	for _, v := range s.data.Visitors {
+		out = append(out, *v)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt > out[j].UpdatedAt })
+	return out
+}
+
+func (s *Store) UpsertVisitorRequest(deviceID, fingerprint, pubKey, hostname, remoteIP string) (Visitor, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := visitorKey(deviceID, fingerprint)
+	now := time.Now().Unix()
+	if existing, ok := s.data.Visitors[k]; ok {
+		existing.Hostname = hostname
+		existing.RemoteIP = remoteIP
+		existing.UpdatedAt = now
+		if existing.Status == "approved" {
+			existing.LastUsedAt = now
+		}
+		_ = s.saveLocked()
+		return *existing, false, nil
+	}
+	v := &Visitor{
+		ID:          RandomHex(8),
+		Fingerprint: fingerprint,
+		PublicKey:   pubKey,
+		Hostname:    hostname,
+		RemoteIP:    remoteIP,
+		DeviceID:    deviceID,
+		Status:      "pending",
+		Mode:        "permanent",
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	s.data.Visitors[k] = v
+	if err := s.saveLocked(); err != nil {
+		return Visitor{}, false, err
+	}
+	return *v, true, nil
+}
+
+func (s *Store) SetVisitorStatus(id, status, mode string) (Visitor, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, v := range s.data.Visitors {
+		if v.ID == id {
+			v.Status = status
+			if mode != "" {
+				v.Mode = mode
+			}
+			v.UpdatedAt = time.Now().Unix()
+			if err := s.saveLocked(); err != nil {
+				return Visitor{}, err
+			}
+			return *v, nil
+		}
+	}
+	return Visitor{}, ErrNotFound
+}
+
+func (s *Store) DeleteVisitor(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, v := range s.data.Visitors {
+		if v.ID == id {
+			delete(s.data.Visitors, k)
+			return s.saveLocked()
+		}
+	}
+	return ErrNotFound
+}

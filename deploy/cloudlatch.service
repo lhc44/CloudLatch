@@ -1,0 +1,24 @@
+[Unit]
+Description=CloudLatch Remote Android Workbench (Pure Cloudflare 443 WSS)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lhc
+Group=lhc
+WorkingDirectory=/data/apps/cloudlatch
+ExecStart=/data/apps/cloudlatch/cloudlatch-server \
+  -listen 127.0.0.1:8790 \
+  -data /data/apps/cloudlatch/data \
+  -auth proxy \
+  -adb-port 15037 \
+  -scrcpy-jar /data/apps/cloudlatch/data/scrcpy-server-v4.0 \
+  -public-url https://phone.spacesi.dpdns.org
+Restart=always
+RestartSec=3
+MemoryMax=512M
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

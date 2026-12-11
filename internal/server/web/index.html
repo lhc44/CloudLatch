@@ -1,0 +1,1112 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="aurora">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>CloudLatch · 远程安卓工作台</title>
+<style>
+  :root {
+    --sans: "SF Pro Display", "SF Pro Text", "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+    --mono: "SF Mono", "JetBrains Mono", "Cascadia Code", ui-monospace, Menlo, Consolas, monospace;
+    --spring: cubic-bezier(0.22, 1, 0.36, 1);
+
+    /* Aurora Dark Theme (Default) */
+    --bg: #05070c;
+    --bg-rgb: 5, 7, 12;
+    --text: rgba(255, 255, 255, 0.96);
+    --text-dim: rgba(230, 237, 255, 0.68);
+    --text-muted: rgba(206, 219, 246, 0.46);
+
+    --glass-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.105) 0%, rgba(255, 255, 255, 0.036) 46%, rgba(255, 255, 255, 0.068) 100%);
+    --glass-bg-strong: linear-gradient(160deg, rgba(255, 255, 255, 0.155) 0%, rgba(255, 255, 255, 0.06) 52%, rgba(255, 255, 255, 0.095) 100%);
+    --glass-nav-scrolled: linear-gradient(160deg, rgba(14, 19, 30, 0.86) 0%, rgba(10, 14, 23, 0.82) 100%);
+    --glass-modal: linear-gradient(165deg, rgba(20, 25, 38, 0.94) 0%, rgba(12, 16, 25, 0.96) 100%);
+    --glass-pill: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.055) 100%);
+    --glass-border: rgba(255, 255, 255, 0.15);
+    --glass-border-hover: rgba(255, 255, 255, 0.30);
+    --glass-rim-top: rgba(255, 255, 255, 0.36);
+    --glass-rim-bottom: rgba(255, 255, 255, 0.08);
+    --glass-shadow: 0 22px 48px -18px rgba(0, 0, 0, 0.68), 0 6px 18px -6px rgba(0, 0, 0, 0.42);
+    --glass-inset: inset 0 1px 0 0 var(--glass-rim-top), inset 0 -1px 0 0 var(--glass-rim-bottom);
+
+    --well-bg: rgba(0, 0, 0, 0.30);
+    --well-border: rgba(255, 255, 255, 0.085);
+    --input-bg: rgba(0, 0, 0, 0.38);
+
+    --emerald: #34d399;
+    --emerald-soft: rgba(52, 211, 153, 0.16);
+    --sky: #38bdf8;
+    --sky-soft: rgba(56, 189, 248, 0.16);
+    --violet: #a78bfa;
+    --violet-soft: rgba(167, 139, 250, 0.16);
+    --amber: #fbbf24;
+    --amber-soft: rgba(251, 191, 36, 0.16);
+    --rose: #fb7185;
+    --rose-soft: rgba(251, 113, 133, 0.16);
+
+    --r-card: 24px;
+    --r-inner: 14px;
+    --blur: 24px;
+    color-scheme: dark;
+  }
+
+  [data-theme="obsidian"] {
+    --bg: #07090e;
+    --bg-rgb: 7, 9, 14;
+    --glass-bg: linear-gradient(160deg, rgba(255, 255, 255, 0.068) 0%, rgba(255, 255, 255, 0.025) 100%);
+    --glass-bg-strong: linear-gradient(160deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.045) 100%);
+    --glass-nav-scrolled: linear-gradient(160deg, rgba(13, 16, 23, 0.90) 0%, rgba(10, 12, 18, 0.86) 100%);
+    --glass-border: rgba(255, 255, 255, 0.11);
+    --glass-rim-top: rgba(255, 255, 255, 0.22);
+  }
+
+  [data-theme="tahoe"] {
+    --bg: #dae6f3;
+    --bg-rgb: 218, 230, 243;
+    --text: rgba(15, 23, 42, 0.94);
+    --text-dim: rgba(30, 41, 59, 0.72);
+    --text-muted: rgba(51, 65, 85, 0.56);
+    --glass-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.74) 0%, rgba(255, 255, 255, 0.46) 52%, rgba(255, 255, 255, 0.62) 100%);
+    --glass-bg-strong: linear-gradient(160deg, rgba(255, 255, 255, 0.86) 0%, rgba(255, 255, 255, 0.58) 100%);
+    --glass-nav-scrolled: linear-gradient(160deg, rgba(248, 251, 255, 0.92) 0%, rgba(240, 246, 253, 0.88) 100%);
+    --glass-modal: linear-gradient(165deg, rgba(252, 253, 255, 0.96) 0%, rgba(242, 247, 253, 0.97) 100%);
+    --glass-pill: linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(255, 255, 255, 0.56) 100%);
+    --glass-border: rgba(255, 255, 255, 0.84);
+    --glass-border-hover: rgba(255, 255, 255, 0.98);
+    --glass-rim-top: rgba(255, 255, 255, 0.98);
+    --glass-rim-bottom: rgba(15, 23, 42, 0.07);
+    --glass-shadow: 0 20px 42px -18px rgba(15, 38, 72, 0.16), 0 4px 14px -4px rgba(15, 38, 72, 0.08);
+    --well-bg: rgba(15, 23, 42, 0.055);
+    --well-border: rgba(15, 23, 42, 0.09);
+    --input-bg: rgba(255, 255, 255, 0.82);
+    --emerald: #059669;
+    --emerald-soft: rgba(5, 150, 105, 0.13);
+    --sky: #0284c7;
+    --sky-soft: rgba(2, 132, 199, 0.13);
+    --violet: #7c3aed;
+    --violet-soft: rgba(124, 58, 237, 0.12);
+    --amber: #d97706;
+    --amber-soft: rgba(217, 119, 6, 0.13);
+    --rose: #e11d48;
+    --rose-soft: rgba(225, 29, 72, 0.13);
+    color-scheme: light;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    min-height: 100%;
+    max-width: 100vw;
+    overflow-x: hidden;
+    font-family: var(--sans);
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Ambient aurora wallpaper */
+  .bg-mesh {
+    position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden;
+    background:
+      radial-gradient(60% 50% at 12% 10%, rgba(56, 189, 248, 0.20), transparent 70%),
+      radial-gradient(50% 45% at 88% 18%, rgba(167, 139, 250, 0.18), transparent 70%),
+      radial-gradient(55% 45% at 50% 92%, rgba(52, 211, 153, 0.14), transparent 72%);
+  }
+  [data-theme="obsidian"] .bg-mesh { opacity: 0.25; }
+  [data-theme="tahoe"] .bg-mesh {
+    background:
+      radial-gradient(60% 50% at 15% 12%, rgba(56, 189, 248, 0.26), transparent 68%),
+      radial-gradient(50% 45% at 85% 20%, rgba(167, 139, 250, 0.20), transparent 68%),
+      radial-gradient(55% 45% at 50% 90%, rgba(52, 211, 153, 0.18), transparent 72%);
+  }
+
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 16px 16px 56px; }
+
+  /* Sticky floating Liquid Glass topbar */
+  .topbar-wrap {
+    position: sticky; top: 12px; z-index: 40; margin-bottom: 18px;
+  }
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding: 12px 18px;
+    border-radius: var(--r-card);
+    background: var(--glass-bg);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--glass-shadow), var(--glass-inset);
+    backdrop-filter: blur(var(--blur)) saturate(160%);
+    -webkit-backdrop-filter: blur(var(--blur)) saturate(160%);
+    transition: background .25s var(--spring);
+  }
+  .topbar.scrolled { background: var(--glass-nav-scrolled); }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand-dot {
+    width: 12px; height: 12px; border-radius: 999px;
+    background: var(--emerald); box-shadow: 0 0 14px var(--emerald);
+  }
+  .brand-title { font-size: 17px; font-weight: 700; letter-spacing: -0.02em; }
+  .brand-sub { font-size: 12px; color: var(--text-muted); font-family: var(--mono); }
+
+  .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  .glass-card {
+    background: var(--glass-bg);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--r-card);
+    box-shadow: var(--glass-shadow), var(--glass-inset);
+    backdrop-filter: blur(var(--blur)) saturate(150%);
+    -webkit-backdrop-filter: blur(var(--blur)) saturate(150%);
+    padding: 18px;
+  }
+
+  .pill-group {
+    display: inline-flex; align-items: center; gap: 4px; padding: 4px;
+    background: var(--well-bg); border: 1px solid var(--well-border); border-radius: 999px;
+  }
+  .pill-btn {
+    border: none; background: transparent; color: var(--text-dim);
+    padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 500;
+    cursor: pointer; transition: all .2s var(--spring); white-space: nowrap;
+  }
+  .pill-btn.active {
+    background: var(--glass-pill); color: var(--text);
+    box-shadow: var(--glass-inset), 0 4px 12px rgba(0,0,0,0.18);
+  }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    border: 1px solid var(--glass-border); background: var(--glass-pill);
+    color: var(--text); border-radius: var(--r-inner); padding: 8px 14px;
+    font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap; flex-shrink: 0; transition: all .18s var(--spring);
+    box-shadow: var(--glass-inset);
+  }
+  .btn:hover { border-color: var(--glass-border-hover); transform: translateY(-1px); }
+  .btn:active { transform: scale(0.97); }
+  .btn-primary { background: var(--emerald-soft); border-color: rgba(52,211,153,0.42); color: var(--emerald); }
+  .btn-sky { background: var(--sky-soft); border-color: rgba(56,189,248,0.42); color: var(--sky); }
+  .btn-danger { background: var(--rose-soft); border-color: rgba(251,113,133,0.42); color: var(--rose); }
+  .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 10px; }
+
+  .badge {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    background: var(--well-bg); border: 1px solid var(--well-border); color: var(--text-dim);
+  }
+  .badge.online { background: var(--emerald-soft); color: var(--emerald); border-color: rgba(52,211,153,0.3); }
+  .badge.warn { background: var(--amber-soft); color: var(--amber); border-color: rgba(251,191,36,0.3); }
+  .badge.danger { background: var(--rose-soft); color: var(--rose); border-color: rgba(251,113,133,0.3); }
+  .badge.sky { background: var(--sky-soft); color: var(--sky); border-color: rgba(56,189,248,0.3); }
+
+  select, input[type="text"], input[type="number"], input[type="password"], textarea {
+    background: var(--input-bg); color: var(--text);
+    border: 1px solid var(--well-border); border-radius: var(--r-inner);
+    padding: 8px 12px; font-size: 13px; font-family: var(--sans); outline: none;
+  }
+  select:focus, input:focus, textarea:focus { border-color: var(--sky); }
+
+  /* Switch toggle */
+  .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .switch {
+    position: relative; width: 44px; height: 24px; border-radius: 999px;
+    background: var(--well-bg); border: 1px solid var(--well-border);
+    cursor: pointer; transition: all .2s var(--spring); flex-shrink: 0;
+  }
+  .switch::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px;
+    border-radius: 999px; background: var(--text); transition: transform .22s var(--spring);
+  }
+  .switch.on { background: var(--emerald-soft); border-color: var(--emerald); }
+  .switch.on::after { transform: translateX(20px); background: var(--emerald); }
+
+  /* Main layout */
+  .stage-grid { display: grid; grid-template-columns: 1fr 330px; gap: 16px; margin-bottom: 18px; }
+  @media (max-width: 900px) { .stage-grid { grid-template-columns: 1fr; } }
+
+  .video-shell {
+    position: relative; width: 100%; min-height: 440px; max-height: 76vh;
+    background: rgba(0, 0, 0, 0.55); border-radius: var(--r-inner);
+    border: 1px solid var(--well-border); overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+    touch-action: none; user-select: none;
+  }
+  .video-shell video {
+    max-width: 100%; max-height: 75vh; display: block; object-fit: contain;
+    background: #000;
+  }
+  .video-overlay {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 12px; padding: 20px; text-align: center;
+    background: rgba(5, 7, 12, 0.76); backdrop-filter: blur(10px); color: rgba(255, 255, 255, 0.95);
+  }
+  .video-overlay.hidden { display: none; }
+
+  .side-panel { display: flex; flex-direction: column; gap: 12px; }
+  .sub-card {
+    background: var(--well-bg); border: 1px solid var(--well-border);
+    border-radius: var(--r-inner); padding: 14px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .sub-title { font-size: 13px; font-weight: 600; color: var(--text-dim); display: flex; justify-content: space-between; align-items: center; }
+
+  .key-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .cam-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 18px; }
+  @media (max-width: 900px) { .cam-grid { grid-template-columns: 1fr; } }
+
+  .code-box {
+    font-family: var(--mono); font-size: 12px; background: var(--input-bg);
+    border: 1px solid var(--well-border); border-radius: var(--r-inner);
+    padding: 10px 12px; word-break: break-all; color: var(--sky);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+
+  .list-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding: 12px 14px; border-radius: var(--r-inner);
+    background: var(--well-bg); border: 1px solid var(--well-border);
+  }
+  .list-stack { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+  .meta-line { font-size: 12px; color: var(--text-muted); font-family: var(--mono); }
+
+  .hidden { display: none !important; }
+
+  /* Login modal */
+  .modal-backdrop {
+    position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center;
+    padding: 16px; background: rgba(4, 6, 12, 0.78); backdrop-filter: blur(18px);
+  }
+  .modal-box {
+    width: 100%; max-width: 420px; padding: 24px; border-radius: var(--r-card);
+    background: var(--glass-modal); border: 1px solid var(--glass-border);
+    box-shadow: var(--glass-shadow), var(--glass-inset); display: flex; flex-direction: column; gap: 14px;
+  }
+
+  .toast {
+    position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); z-index: 120;
+    padding: 10px 18px; border-radius: 999px; font-size: 13px; font-weight: 500;
+    background: var(--glass-modal); border: 1px solid var(--glass-border);
+    box-shadow: var(--glass-shadow); transition: opacity .25s;
+  }
+  .mobile-hide { display: inline; }
+  @media (max-width: 640px) {
+    .mobile-hide { display: none; }
+    .wrap { padding: 10px 10px 44px; }
+    .glass-card { padding: 14px; }
+  }
+</style>
+</head>
+<body>
+<div class="bg-mesh"></div>
+
+<div class="wrap">
+  <!-- Floating Liquid Glass Topbar -->
+  <div class="topbar-wrap">
+    <header class="topbar" id="topbar">
+      <div class="brand">
+        <span class="brand-dot" id="netDot"></span>
+        <div>
+          <div class="brand-title">CloudLatch</div>
+          <div class="brand-sub">443 HTTPS/WSS · Zero-FRP Android Workbench</div>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <select id="deviceSelect" style="min-width:150px;"></select>
+        <span class="badge" id="devStatusBadge">离线</span>
+        <div class="pill-group" id="mainTabs">
+          <button class="pill-btn active" data-tab="control">实时控制</button>
+          <button class="pill-btn" data-tab="media">摄像头与麦克风</button>
+        </div>
+        <div class="pill-group" id="themeGroup" title="切换液态玻璃主题">
+          <button class="pill-btn" data-theme-btn="aurora">极光</button>
+          <button class="pill-btn" data-theme-btn="obsidian">深空</button>
+          <button class="pill-btn" data-theme-btn="tahoe">日间</button>
+        </div>
+        <button class="btn btn-sm hidden" id="logoutBtn">退出</button>
+      </div>
+    </header>
+  </div>
+
+  <!-- Tab 1: Live Screen & Control -->
+  <section id="tab-control" class="stage-grid">
+    <div class="glass-card" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="switch-row">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <strong>实时投屏与触控</strong>
+          <span class="badge sky" id="screenPolicyBadge">前台持续 · 切后台 15s 自动断流</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button class="btn btn-sm" id="fullscreenBtn">全屏</button>
+          <div class="switch" id="screenSwitch" role="switch" aria-checked="false"></div>
+        </div>
+      </div>
+
+      <div class="video-shell" id="screenShell">
+        <video id="screenVideo" autoplay playsinline muted></video>
+        <div class="video-overlay" id="screenOverlay">
+          <div style="font-size:15px;font-weight:600;" id="screenOverlayTitle">实时投屏未开启</div>
+          <div style="font-size:13px;color:rgba(230,237,255,0.74);max-width:340px;" id="screenOverlaySub">
+            开启右上角开关即可通过纯 Cloudflare 443 WSS 拉起远程手机画面，切走标签页将自动休眠防风控。
+          </div>
+          <button class="btn btn-primary" id="screenStartBtn">开启实时投屏</button>
+        </div>
+      </div>
+
+      <div class="key-grid">
+        <button class="btn" onclick="sendKey('wake')">唤醒</button>
+        <button class="btn" onclick="sendKey('sleep')">息屏</button>
+        <button class="btn" onclick="sendKey('back')">返回</button>
+        <button class="btn" onclick="sendKey('home')">主页</button>
+      </div>
+    </div>
+
+    <aside class="side-panel">
+      <div class="glass-card side-panel" style="padding:14px;">
+        <div class="sub-card">
+          <div class="sub-title">
+            <span>投屏码率</span>
+            <span class="meta-line" id="bitrateHint">1.2 Mbps</span>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <select id="screenProfile" style="flex:1;">
+              <option value="low">省流 0.6 Mbps (720p)</option>
+              <option value="balanced" selected>均衡 1.2 Mbps (960p)</option>
+              <option value="high">高清 2.4 Mbps (1280p)</option>
+              <option value="custom">自定义超低码率</option>
+            </select>
+            <input type="number" id="screenCustomKbps" class="hidden" min="10" max="600" value="200" style="width:86px;" placeholder="kbps" />
+          </div>
+        </div>
+
+        <div class="sub-card">
+          <div class="sub-title">
+            <span>手机状态（按需探测）</span>
+            <button class="btn btn-sm" id="probeStatusBtn">刷新</button>
+          </div>
+          <div id="phoneStatusBox" class="meta-line">点击刷新读取电量、温度与亮屏状态</div>
+        </div>
+
+        <div class="sub-card">
+          <div class="sub-title"><span>剪贴板同步</span></div>
+          <textarea id="clipText" rows="3" placeholder="输入要发送到手机的文字，或点击读取手机剪贴板"></textarea>
+          <div style="display:flex;gap:8px;">
+            <button class="btn btn-sm" style="flex:1;" id="clipReadBtn">读取手机</button>
+            <button class="btn btn-sm btn-sky" style="flex:1;" id="clipWriteBtn">写入并粘贴</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </section>
+
+  <!-- Tab 2: Independent Camera & Mic -->
+  <section id="tab-media" class="cam-grid hidden">
+    <div class="glass-card" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="switch-row">
+        <div>
+          <strong>独立摄像头预览</strong>
+          <div class="meta-line">Android 12+ · 静音画面 · 独立租约</div>
+        </div>
+        <div class="switch" id="camSwitch" role="switch" aria-checked="false"></div>
+      </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <select id="camFacing">
+          <option value="back">后置摄像头</option>
+          <option value="front">前置摄像头</option>
+        </select>
+        <select id="camProfile">
+          <option value="custom" selected>省流 0.30 Mbps</option>
+          <option value="low">0.60 Mbps</option>
+          <option value="balanced">1.20 Mbps</option>
+          <option value="high">2.40 Mbps</option>
+        </select>
+        <button class="btn btn-sm" id="camRotateBtn">旋转 90°</button>
+        <button class="btn btn-sm" id="camMirrorBtn">镜像</button>
+      </div>
+
+      <div class="video-shell" style="min-height:320px;">
+        <video id="camVideo" autoplay playsinline muted></video>
+        <div class="video-overlay" id="camOverlay">
+          <div style="font-size:14px;font-weight:600;" id="camOverlayTitle">摄像头未开启</div>
+          <div class="meta-line">切走标签页超过缓冲时间将自动关闭释放</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="glass-card" style="display:flex;flex-direction:column;gap:14px;">
+      <div class="switch-row">
+        <div>
+          <strong>独立现场麦克风</strong>
+          <div class="meta-line">Android 11+ · 仅采集现场声 (AAC-LC)</div>
+        </div>
+        <div class="switch" id="micSwitch" role="switch" aria-checked="false"></div>
+      </div>
+
+      <div class="sub-card">
+        <div class="switch-row">
+          <div>
+            <div style="font-size:13px;font-weight:600;">允许后台收听</div>
+            <div class="meta-line">默认关闭（切走标签页 15s 自动断流）；开启后切窗口或锁屏可继续收听</div>
+          </div>
+          <div class="switch" id="micBgSwitch" role="switch" aria-checked="false"></div>
+        </div>
+      </div>
+
+      <div class="sub-card">
+        <div class="sub-title">
+          <span>实时音频播放器</span>
+          <span class="badge" id="micStateBadge">待机</span>
+        </div>
+        <audio id="micAudio" controls autoplay style="width:100%;"></audio>
+      </div>
+    </div>
+  </section>
+
+  <!-- Unified 4-Tab Operations & Network Center -->
+  <section class="glass-card">
+    <div class="switch-row" style="flex-wrap:wrap;gap:12px;">
+      <div>
+        <strong style="font-size:15px;">运维与接入中心</strong>
+        <span class="meta-line" id="capSummary" style="margin-left:8px;"></span>
+      </div>
+      <div class="pill-group" id="opsTabs">
+        <button class="pill-btn active" data-ops="devices">设备与票据</button>
+        <button class="pill-btn" data-ops="visitors">访客审批 <span id="pendingCount"></span></button>
+        <button class="pill-btn" data-ops="cli">外部 ADB 接入</button>
+        <button class="pill-btn" data-ops="policy">风控与断流</button>
+      </div>
+    </div>
+
+    <!-- Ops A: Devices -->
+    <div id="ops-devices" style="margin-top:14px;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <input type="text" id="newDevId" placeholder="设备别名 (如 pixel8)" style="width:180px;" />
+        <input type="text" id="newDevName" placeholder="备注名称 (如 随身主力机)" style="flex:1;min-width:180px;" />
+        <button class="btn btn-primary" id="addDeviceBtn">新增远程设备</button>
+      </div>
+      <div class="list-stack" id="deviceList"></div>
+    </div>
+
+    <!-- Ops B: Visitors -->
+    <div id="ops-visitors" class="hidden" style="margin-top:14px;">
+      <div class="meta-line">外部电脑首次执行 cloudlatch-cli 连接时将在此生成待审批记录；批准后方可通过 443 WSS 建立 ADB 通道。</div>
+      <div class="list-stack" id="visitorList"></div>
+    </div>
+
+    <!-- Ops C: External ADB CLI -->
+    <div id="ops-cli" class="hidden" style="margin-top:14px;display:flex;flex-direction:column;gap:12px;">
+      <div class="meta-line">在外部电脑运行单文件 <code>cloudlatch-cli</code>（平时静默监听 0 流量，执行 <code>adb connect</code> 时按需走 Cloudflare 443 WSS 建连，空闲自动断联）：</div>
+      <div class="code-box">
+        <span id="cliCmdText">-</span>
+        <button class="btn btn-sm" onclick="copyText(document.getElementById('cliCmdText').textContent)">复制</button>
+      </div>
+      <div class="code-box">
+        <span id="adbCmdText">adb connect 127.0.0.1:15555</span>
+        <button class="btn btn-sm" onclick="copyText('adb connect 127.0.0.1:15555')">复制</button>
+      </div>
+      <div id="downloadList" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
+    </div>
+
+    <!-- Ops D: Risk Control & Idle Cutoff Policy -->
+    <div id="ops-policy" class="hidden" style="margin-top:14px;">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;">
+        <div class="sub-card">
+          <div class="sub-title"><span>外部 ADB 空闲断联 (秒)</span></div>
+          <input type="number" id="setAdbIdle" min="15" max="3600" value="60" />
+          <div class="meta-line">无真实 ADB 指令交互即断 WSS（默认 60s）</div>
+        </div>
+        <div class="sub-card">
+          <div class="sub-title"><span>Web 切后台断流缓冲 (秒)</span></div>
+          <input type="number" id="setBgCutoff" min="5" max="300" value="15" />
+          <div class="meta-line">切走标签页或最小化后自动杀流（默认 15s）</div>
+        </div>
+        <div class="sub-card">
+          <div class="sub-title"><span>前台安全上限 (分钟)</span></div>
+          <input type="number" id="setFgCap" min="0" max="480" value="30" />
+          <div class="meta-line">前台纯看兜底上限，0 表示不限时</div>
+        </div>
+        <div class="sub-card">
+          <div class="sub-title"><span>公网 Cloudflare 域名</span></div>
+          <input type="text" id="setPublicUrl" placeholder="https://phone.spacesi.dpdns.org" />
+          <div class="meta-line">用于生成手机端与外部电脑一键命令</div>
+        </div>
+      </div>
+      <div style="margin-top:12px;display:flex;justify-content:flex-end;">
+        <button class="btn btn-primary" id="savePolicyBtn">保存风控策略</button>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- Standalone Login Modal -->
+<div class="modal-backdrop hidden" id="loginModal">
+  <div class="modal-box">
+    <div style="font-size:18px;font-weight:700;" id="loginTitle">登录 CloudLatch</div>
+    <div class="meta-line" id="loginDesc">请输入管理员密码继续访问远程安卓工作台</div>
+    <input type="password" id="loginPass" placeholder="管理员密码（至少 6 位）" />
+    <button class="btn btn-primary" id="loginSubmit">进入工作台</button>
+  </div>
+</div>
+
+<div class="toast hidden" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let state = { devices: [], visitors: [], settings: {}, capabilities: {}, downloads: [] };
+const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+let currentDeviceId = lsGet('cl_device') || '';
+let camRotation = 0, camMirror = false;
+let micAllowBg = false;
+
+const leases = {
+  screen: { id: null, ctrl: null, ms: null, sb: null, queue: [], active: false, autoPaused: false },
+  camera: { id: null, ctrl: null, ms: null, sb: null, queue: [], active: false, autoPaused: false },
+  mic:    { id: null, ctrl: null, ms: null, sb: null, queue: [], active: false, autoPaused: false },
+};
+
+function toast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.add('hidden'), 2600);
+}
+
+async function copyText(txt) {
+  try { await navigator.clipboard.writeText(txt); toast('已复制到剪贴板'); }
+  catch { toast('复制失败，请手动选中复制'); }
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    ...opts,
+  });
+  if (res.status === 401) {
+    checkAuth();
+    throw new Error('请先登录');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+// Theme management (Aurora / Obsidian / Tahoe)
+function applyTheme(t) {
+  document.documentElement.setAttribute('data-theme', t);
+  lsSet('cl_theme', t);
+  document.querySelectorAll('[data-theme-btn]').forEach(b => {
+    b.classList.toggle('active', b.dataset.themeBtn === t);
+  });
+}
+applyTheme(lsGet('cl_theme') || 'aurora');
+document.querySelectorAll('[data-theme-btn]').forEach(b => {
+  b.addEventListener('click', () => applyTheme(b.dataset.themeBtn));
+});
+
+// Sticky navbar scroll darkening
+window.addEventListener('scroll', () => {
+  $('topbar').classList.toggle('scrolled', window.scrollY > 12);
+}, { passive: true });
+
+// Main Tabs (switch without breaking active streams!)
+document.querySelectorAll('#mainTabs .pill-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#mainTabs .pill-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    $('tab-control').classList.toggle('hidden', btn.dataset.tab !== 'control');
+    $('tab-media').classList.toggle('hidden', btn.dataset.tab !== 'media');
+  });
+});
+
+// Ops Center Tabs
+document.querySelectorAll('#opsTabs .pill-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#opsTabs .pill-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    ['devices', 'visitors', 'cli', 'policy'].forEach(k => {
+      $('ops-' + k).classList.toggle('hidden', btn.dataset.ops !== k);
+    });
+  });
+});
+
+// Bitrate selector
+$('screenProfile').addEventListener('change', () => {
+  const v = $('screenProfile').value;
+  $('screenCustomKbps').classList.toggle('hidden', v !== 'custom');
+  const map = { low: '0.6 Mbps', balanced: '1.2 Mbps', high: '2.4 Mbps', custom: $('screenCustomKbps').value + ' kbps' };
+  $('bitrateHint').textContent = map[v] || '';
+});
+$('screenCustomKbps').addEventListener('input', () => {
+  $('bitrateHint').textContent = $('screenCustomKbps').value + ' kbps';
+});
+
+// Auth check
+async function checkAuth() {
+  const me = await fetch('/api/me').then(r => r.json());
+  if (me.auth_mode === 'standalone' && !me.authenticated) {
+    $('loginTitle').textContent = me.needs_setup ? '首次初始化管理员密码' : '登录 CloudLatch';
+    $('loginDesc').textContent = me.needs_setup ? '设置一个至少 6 位的管理员密码以保护控制台' : '请输入管理员密码进入远程安卓工作台';
+    $('loginModal').classList.remove('hidden');
+    return false;
+  }
+  $('loginModal').classList.add('hidden');
+  $('logoutBtn').classList.toggle('hidden', me.auth_mode !== 'standalone');
+  return true;
+}
+
+$('loginSubmit').addEventListener('click', async () => {
+  try {
+    await api('/api/login', { method: 'POST', body: JSON.stringify({ password: $('loginPass').value }) });
+    $('loginPass').value = '';
+    $('loginModal').classList.add('hidden');
+    await refreshState();
+    startSSE();
+  } catch (e) { toast(e.message); }
+});
+$('logoutBtn').addEventListener('click', async () => {
+  await api('/api/logout', { method: 'POST' });
+  location.reload();
+});
+
+// State sync & render
+async function refreshState() {
+  try {
+    state = await api('/api/state');
+    renderAll();
+  } catch (e) { console.warn(e); }
+}
+
+function renderAll() {
+  const devs = state.devices || [];
+  if (!currentDeviceId || !devs.some(d => d.id === currentDeviceId)) {
+    currentDeviceId = devs[0]?.id || '';
+  }
+  lsSet('cl_device', currentDeviceId);
+
+  const sel = $('deviceSelect');
+  sel.innerHTML = devs.length
+    ? devs.map(d => `<option value="${d.id}" ${d.id === currentDeviceId ? 'selected' : ''}>${d.name} (${d.online ? '在线' : '离线'})</option>`).join('')
+    : '<option value="">暂无设备</option>';
+
+  const cur = devs.find(d => d.id === currentDeviceId);
+  const badge = $('devStatusBadge');
+  if (cur && cur.online) {
+    badge.className = 'badge online';
+    badge.textContent = cur.active_streams > 0 ? `活跃 (${cur.active_streams} 流)` : '待机在线 (近零流量)';
+  } else {
+    badge.className = 'badge';
+    badge.textContent = cur ? '离线' : '未添加设备';
+  }
+
+  const cap = state.capabilities || {};
+  $('capSummary').textContent = `ADB ${cap.adb_ready ? '✓' : '✗'} · scrcpy 4.0 ${cap.scrcpy_ready ? '✓' : '✗'} · 活跃外部 ADB: ${cap.active_adb_count || 0}`;
+
+  const cfg = state.settings || {};
+  $('screenPolicyBadge').textContent = `前台持续 · 切后台 ${cfg.web_bg_cutoff_sec || 15}s 自动断流`;
+  $('setAdbIdle').value = cfg.adb_idle_timeout_sec || 60;
+  $('setBgCutoff').value = cfg.web_bg_cutoff_sec || 15;
+  $('setFgCap').value = cfg.web_fg_cap_min ?? 30;
+  $('setPublicUrl').value = cfg.public_url || location.origin;
+
+  const pubUrl = cfg.public_url || location.origin;
+  $('cliCmdText').textContent = `cloudlatch-cli -server ${pubUrl} -device ${currentDeviceId || '<设备ID>'} -listen 127.0.0.1:15555`;
+
+  // Render downloads
+  const dls = state.downloads || [];
+  $('downloadList').innerHTML = dls.length
+    ? dls.map(f => `<a class="btn btn-sm btn-sky" href="/downloads/${encodeURIComponent(f)}" download>下载 ${f}</a>`).join('')
+    : '<span class="meta-line">将编译好的 cloudlatch-cli 放入 data/downloads/ 后即可在此直接下载</span>';
+
+  // Render devices list
+  $('deviceList').innerHTML = devs.length ? devs.map(d => {
+    const agentCmd = `./cloudlatch-agent -server ${pubUrl} -device ${d.id} -token ${d.token}`;
+    return `
+      <div class="list-item">
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <strong>${d.name}</strong>
+            <span class="meta-line">${d.id}</span>
+            <span class="badge ${d.online ? 'online' : ''}">${d.online ? '在线' : '离线'}</span>
+            ${d.paused ? '<span class="badge warn">已暂停</span>' : ''}
+            ${d.model ? `<span class="meta-line">${d.model} · Android ${d.android_version || '?'}</span>` : ''}
+          </div>
+          <div class="meta-line" style="margin-top:4px;">Token: ${d.token.slice(0, 10)}...</div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button class="btn btn-sm btn-sky" onclick="copyText('${agentCmd.replace(/'/g, "\\'")}')">复制手机端命令</button>
+          <button class="btn btn-sm" onclick="toggleDeviceADB('${d.id}', ${!d.adb_enabled})">${d.adb_enabled ? '外部ADB: 开' : '外部ADB: 关'}</button>
+          <button class="btn btn-sm" onclick="toggleDevicePause('${d.id}', ${!d.paused})">${d.paused ? '恢复' : '暂停'}</button>
+          <button class="btn btn-sm btn-danger" onclick="deleteDevice('${d.id}')">删除</button>
+        </div>
+      </div>`;
+  }).join('') : '<div class="meta-line">还没有设备，先在上方添加一个远程设备并复制手机端命令运行。</div>';
+
+  // Render visitors
+  const vis = state.visitors || [];
+  const pending = vis.filter(v => v.status === 'pending').length;
+  $('pendingCount').textContent = pending > 0 ? `(${pending})` : '';
+  $('visitorList').innerHTML = vis.length ? vis.map(v => `
+    <div class="list-item">
+      <div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <strong>${v.hostname}</strong>
+          <span class="badge ${v.status === 'approved' ? 'online' : v.status === 'pending' ? 'warn' : 'danger'}">${v.status}</span>
+          <span class="meta-line">设备: ${v.device_id}</span>
+        </div>
+        <div class="meta-line" style="margin-top:4px;">指纹: ${v.fingerprint} · IP: ${v.remote_ip || '-'} · 模式: ${v.mode}</div>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        ${v.status !== 'approved' ? `<button class="btn btn-sm btn-primary" onclick="approveVisitor('${v.id}','permanent')">永久批准</button>` : ''}
+        ${v.status !== 'approved' ? `<button class="btn btn-sm btn-sky" onclick="approveVisitor('${v.id}','once')">单次批准</button>` : ''}
+        ${v.status === 'approved' ? `<button class="btn btn-sm btn-danger" onclick="revokeVisitor('${v.id}')">撤销断开</button>` : ''}
+        <button class="btn btn-sm" onclick="deleteVisitor('${v.id}')">删除</button>
+      </div>
+    </div>`).join('') : '<div class="meta-line">暂无外部 ADB 访客申请</div>';
+}
+
+$('deviceSelect').addEventListener('change', e => {
+  stopMedia('screen'); stopMedia('camera'); stopMedia('mic');
+  currentDeviceId = e.target.value;
+  renderAll();
+});
+
+$('addDeviceBtn').addEventListener('click', async () => {
+  try {
+    await api('/api/devices', {
+      method: 'POST',
+      body: JSON.stringify({ id: $('newDevId').value.trim(), name: $('newDevName').value.trim() }),
+    });
+    $('newDevId').value = ''; $('newDevName').value = '';
+    toast('已创建设备，请复制手机端命令运行');
+    await refreshState();
+  } catch (e) { toast(e.message); }
+});
+
+async function toggleDevicePause(id, paused) {
+  try { await api(`/api/devices/${id}/pause`, { method: 'POST', body: JSON.stringify({ paused }) }); await refreshState(); }
+  catch (e) { toast(e.message); }
+}
+async function toggleDeviceADB(id, enabled) {
+  try { await api(`/api/devices/${id}/adb-toggle`, { method: 'POST', body: JSON.stringify({ enabled }) }); await refreshState(); }
+  catch (e) { toast(e.message); }
+}
+async function deleteDevice(id) {
+  if (!confirm('确认删除该设备？')) return;
+  try { await api(`/api/devices/${id}`, { method: 'DELETE' }); await refreshState(); }
+  catch (e) { toast(e.message); }
+}
+async function approveVisitor(id, mode) {
+  try { await api(`/api/visitors/${id}/approve`, { method: 'POST', body: JSON.stringify({ mode }) }); toast('已批准该访客'); await refreshState(); }
+  catch (e) { toast(e.message); }
+}
+async function revokeVisitor(id) {
+  try { await api(`/api/visitors/${id}/revoke`, { method: 'POST' }); toast('已撤销并断开'); await refreshState(); }
+  catch (e) { toast(e.message); }
+}
+async function deleteVisitor(id) {
+  try { await api(`/api/visitors/${id}`, { method: 'DELETE' }); await refreshState(); }
+  catch (e) { toast(e.message); }
+}
+
+$('savePolicyBtn').addEventListener('click', async () => {
+  try {
+    await api('/api/settings', {
+      method: 'POST',
+      body: JSON.stringify({
+        adb_idle_timeout_sec: parseInt($('setAdbIdle').value, 10),
+        web_bg_cutoff_sec: parseInt($('setBgCutoff').value, 10),
+        web_fg_cap_min: parseInt($('setFgCap').value, 10),
+        public_url: $('setPublicUrl').value.trim(),
+      }),
+    });
+    toast('风控与断流策略已保存');
+    await refreshState();
+  } catch (e) { toast(e.message); }
+});
+
+// MSE fMP4 Stream Engine (Screen / Camera / Mic)
+async function startMedia(kind) {
+  if (!currentDeviceId) { toast('请先选择在线设备'); return; }
+  stopMedia(kind, false);
+  const L = leases[kind];
+  L.id = `${kind}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,6)}`;
+  L.active = true;
+  L.autoPaused = false;
+  L.queue = [];
+  L.ctrl = new AbortController();
+
+  const el = kind === 'screen' ? $('screenVideo') : kind === 'camera' ? $('camVideo') : $('micAudio');
+  const mime = kind === 'mic' ? 'audio/mp4; codecs="mp4a.40.2"' : 'video/mp4; codecs="avc1.42E01E"';
+
+  if (kind === 'screen') {
+    $('screenSwitch').classList.add('on');
+    $('screenOverlay').classList.add('hidden');
+  } else if (kind === 'camera') {
+    $('camSwitch').classList.add('on');
+    $('camOverlay').classList.add('hidden');
+  } else {
+    $('micSwitch').classList.add('on');
+    $('micStateBadge').className = 'badge online';
+    $('micStateBadge').textContent = '收音中';
+  }
+
+  let qs = `?lease_id=${encodeURIComponent(L.id)}`;
+  if (kind === 'screen') {
+    const p = $('screenProfile').value;
+    qs += `&profile=${p}`;
+    if (p === 'custom') qs += `&kbps=${$('screenCustomKbps').value}`;
+  } else if (kind === 'camera') {
+    const p = $('camProfile').value;
+    qs += `&facing=${$('camFacing').value}&profile=${p}`;
+    if (p === 'custom') qs += `&kbps=300`;
+  } else if (kind === 'mic' && micAllowBg) {
+    qs += `&allow_bg=1`;
+  }
+
+  const ms = new MediaSource();
+  L.ms = ms;
+  el.src = URL.createObjectURL(ms);
+
+  ms.addEventListener('sourceopen', async () => {
+    try {
+      const sb = ms.addSourceBuffer(mime);
+      sb.mode = 'sequence';
+      L.sb = sb;
+      const pump = () => {
+        if (!L.active || sb.updating || L.queue.length === 0) return;
+        try {
+          sb.appendBuffer(L.queue.shift());
+          if (el.buffered.length > 0) {
+            const end = el.buffered.end(el.buffered.length - 1);
+            if (end - el.currentTime > 1.2) el.currentTime = end - 0.12;
+          }
+        } catch (err) { console.warn('appendBuffer', err); }
+      };
+      sb.addEventListener('updateend', pump);
+
+      const res = await fetch(`/stream/${encodeURIComponent(currentDeviceId)}/${kind}${qs}`, { signal: L.ctrl.signal });
+      if (!res.ok) throw new Error(await res.text() || `HTTP ${res.status}`);
+      el.play().catch(() => {});
+
+      const reader = res.body.getReader();
+      while (L.active) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.length) {
+          L.queue.push(value);
+          pump();
+        }
+      }
+    } catch (err) {
+      if (L.active && err.name !== 'AbortError') {
+        toast(`${kind} 连接中断: ${err.message}`);
+      }
+    } finally {
+      if (L.active) stopMedia(kind, false);
+    }
+  });
+}
+
+function stopMedia(kind, notifyServer = true, autoPausedMsg = '') {
+  const L = leases[kind];
+  const oldId = L.id;
+  L.active = false;
+  L.id = null;
+  L.queue = [];
+  if (L.ctrl) { try { L.ctrl.abort(); } catch {} L.ctrl = null; }
+  const el = kind === 'screen' ? $('screenVideo') : kind === 'camera' ? $('camVideo') : $('micAudio');
+  try { el.pause(); el.removeAttribute('src'); el.load(); } catch {}
+
+  if (kind === 'screen') {
+    $('screenSwitch').classList.remove('on');
+    $('screenOverlay').classList.remove('hidden');
+    if (autoPausedMsg) {
+      L.autoPaused = true;
+      $('screenOverlayTitle').textContent = '已自动休眠断流（防风控）';
+      $('screenOverlaySub').textContent = autoPausedMsg;
+      $('screenStartBtn').textContent = '一键恢复投屏';
+    } else {
+      $('screenOverlayTitle').textContent = '实时投屏未开启';
+      $('screenStartBtn').textContent = '开启实时投屏';
+    }
+  } else if (kind === 'camera') {
+    $('camSwitch').classList.remove('on');
+    $('camOverlay').classList.remove('hidden');
+    $('camOverlayTitle').textContent = autoPausedMsg || '摄像头未开启';
+  } else {
+    $('micSwitch').classList.remove('on');
+    $('micStateBadge').className = 'badge';
+    $('micStateBadge').textContent = autoPausedMsg ? '已休眠' : '待机';
+  }
+
+  if (notifyServer && oldId) {
+    fetch('/api/lease/stop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lease_id: oldId }),
+      keepalive: true,
+    }).catch(() => {});
+  }
+}
+
+$('screenSwitch').addEventListener('click', () => leases.screen.active ? stopMedia('screen') : startMedia('screen'));
+$('screenStartBtn').addEventListener('click', () => startMedia('screen'));
+$('camSwitch').addEventListener('click', () => leases.camera.active ? stopMedia('camera') : startMedia('camera'));
+$('micSwitch').addEventListener('click', () => leases.mic.active ? stopMedia('mic') : startMedia('mic'));
+$('micBgSwitch').addEventListener('click', () => {
+  micAllowBg = !micAllowBg;
+  $('micBgSwitch').classList.toggle('on', micAllowBg);
+  sendHeartbeats();
+  toast(micAllowBg ? '已开启麦克风后台收听' : '已恢复切后台自动断流');
+});
+
+$('camRotateBtn').addEventListener('click', () => {
+  camRotation = (camRotation + 90) % 360;
+  applyCamTransform();
+});
+$('camMirrorBtn').addEventListener('click', () => {
+  camMirror = !camMirror;
+  applyCamTransform();
+});
+function applyCamTransform() {
+  $('camVideo').style.transform = `rotate(${camRotation}deg) scaleX(${camMirror ? -1 : 1})`;
+}
+
+$('fullscreenBtn').addEventListener('click', () => {
+  const el = $('screenShell');
+  if (document.fullscreenElement) document.exitFullscreen();
+  else el.requestFullscreen?.();
+});
+
+// Page Visibility + Heartbeat loop (keeps foreground running, cuts off background after N seconds)
+function sendHeartbeats() {
+  const visible = document.visibilityState === 'visible';
+  for (const kind of ['screen', 'camera', 'mic']) {
+    const L = leases[kind];
+    if (!L.active || !L.id) continue;
+    fetch('/api/lease/heartbeat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lease_id: L.id, visible, allow_bg: kind === 'mic' && micAllowBg }),
+      keepalive: true,
+    }).then(r => {
+      if (r.status === 410 && L.active) {
+        stopMedia(kind, false, '标签页在后台超过缓冲时间，已自动释放流量，点击即可秒恢复');
+      }
+    }).catch(() => {});
+  }
+}
+setInterval(sendHeartbeats, 5000);
+document.addEventListener('visibilitychange', () => sendHeartbeats());
+window.addEventListener('pagehide', () => {
+  for (const kind of ['screen', 'camera', 'mic']) {
+    if (leases[kind].active) stopMedia(kind, true);
+  }
+});
+
+// Touch & Swipe on screenVideo
+let dragStart = null;
+function videoPoint(ev) {
+  const v = $('screenVideo');
+  const rect = v.getBoundingClientRect();
+  if (!rect.width || !rect.height || !v.videoWidth || !v.videoHeight) return null;
+  const rx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+  const ry = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
+  return {
+    x: Math.min(v.videoWidth - 1, Math.round(rx * v.videoWidth)),
+    y: Math.min(v.videoHeight - 1, Math.round(ry * v.videoHeight)),
+    w: v.videoWidth, h: v.videoHeight, t: Date.now(),
+  };
+}
+$('screenVideo').addEventListener('pointerdown', ev => {
+  if (!leases.screen.active) return;
+  const pt = videoPoint(ev);
+  if (!pt) return;
+  dragStart = pt;
+  ev.currentTarget.setPointerCapture?.(ev.pointerId);
+});
+$('screenVideo').addEventListener('pointerup', async ev => {
+  if (!dragStart || !leases.screen.active) return;
+  const end = videoPoint(ev) || dragStart;
+  const start = dragStart;
+  dragStart = null;
+  const dist = Math.hypot(end.x - start.x, end.y - start.y);
+  try {
+    if (dist < 14) {
+      await api(`/api/devices/${currentDeviceId}/touch`, {
+        method: 'POST', body: JSON.stringify({ op: 'tap', x: start.x, y: start.y, width: start.w, height: start.h }),
+      });
+    } else {
+      await api(`/api/devices/${currentDeviceId}/touch`, {
+        method: 'POST', body: JSON.stringify({
+          op: 'swipe', x: start.x, y: start.y, x2: end.x, y2: end.y,
+          width: start.w, height: start.h, duration: Math.max(80, Math.min(600, end.t - start.t)),
+        }),
+      });
+    }
+  } catch (e) { toast(e.message); }
+});
+
+// Keys, Status, Clipboard
+async function sendKey(key) {
+  if (!currentDeviceId) return;
+  try { await api(`/api/devices/${currentDeviceId}/key`, { method: 'POST', body: JSON.stringify({ key }) }); }
+  catch (e) { toast(e.message); }
+}
+
+$('probeStatusBtn').addEventListener('click', async () => {
+  if (!currentDeviceId) return;
+  $('phoneStatusBox').textContent = '读取中...';
+  try {
+    const st = await api(`/api/devices/${currentDeviceId}/phone-status`);
+    $('phoneStatusBox').textContent = `电量 ${st.battery_level}%${st.charging ? ' (充电中)' : ''} · 温度 ${st.temp_c.toFixed(1)}°C · ${st.screen_on ? '亮屏' : '息屏'} · ${st.locked ? '锁屏' : '已解锁'}`;
+  } catch (e) { $('phoneStatusBox').textContent = e.message; }
+});
+
+$('clipReadBtn').addEventListener('click', async () => {
+  if (!currentDeviceId) return;
+  try {
+    const r = await api(`/api/devices/${currentDeviceId}/touch`, { method: 'POST', body: JSON.stringify({ op: 'clipboard-read' }) });
+    $('clipText').value = r.text || '';
+    toast('已读取手机剪贴板');
+  } catch (e) { toast(e.message); }
+});
+
+$('clipWriteBtn').addEventListener('click', async () => {
+  if (!currentDeviceId) return;
+  try {
+    await api(`/api/devices/${currentDeviceId}/touch`, { method: 'POST', body: JSON.stringify({ op: 'clipboard-write', text: $('clipText').value }) });
+    toast('已发送到手机剪贴板');
+  } catch (e) { toast(e.message); }
+});
+
+// Live SSE events
+let sse = null;
+function startSSE() {
+  if (sse) sse.close();
+  sse = new EventSource('/api/events');
+  sse.onmessage = ev => {
+    try {
+      const msg = JSON.parse(ev.data);
+      if (msg.event === 'visitor_pending') {
+        toast(`新外部 ADB 连接申请：${msg.data?.hostname || '未知主机'} (${msg.data?.fingerprint || ''})`);
+      } else if (msg.event === 'lease_stopped' && msg.data?.lease_id) {
+        for (const k of ['screen', 'camera', 'mic']) {
+          if (leases[k].id === msg.data.lease_id) {
+            stopMedia(k, false, '已触发后台/上限自动休眠断流，点击即可一键恢复');
+          }
+        }
+      }
+      refreshState();
+    } catch {}
+  };
+}
+
+(async () => {
+  if (await checkAuth()) {
+    await refreshState();
+    startSSE();
+  }
+})();
+</script>
+</body>
+</html>

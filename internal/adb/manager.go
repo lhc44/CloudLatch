@@ -1,0 +1,476 @@
+package adb
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/lhc44/CloudLatch/internal/proto"
+	"github.com/lhc44/CloudLatch/internal/store"
+	"github.com/lhc44/CloudLatch/internal/tunnel"
+)
+
+type PhoneStatus struct {
+	BatteryLevel int     `json:"battery_level"`
+	Charging     bool    `json:"charging"`
+	TempC        float64 `json:"temp_c"`
+	ScreenOn     bool    `json:"screen_on"`
+	Locked       bool    `json:"locked"`
+}
+
+type ActiveADBSession struct {
+	ID          string
+	DeviceID    string
+	Fingerprint string
+	Hostname    string
+	StartedAt   int64
+	cancel      context.CancelFunc
+}
+
+type Manager struct {
+	ADBBin      string
+	ADBPort     int
+	KeyPath     string
+	ScrcpyJar   string
+	Store       *store.Store
+	Hub         *tunnel.Hub
+	OnEvent     func(kind string, payload any)
+
+	mu             sync.Mutex
+	activeSessions map[string]*ActiveADBSession
+}
+
+func NewManager(adbBin string, adbPort int, dataDir, scrcpyJar string, st *store.Store, hub *tunnel.Hub, onEvent func(string, any)) *Manager {
+	if adbBin == "" {
+		if p, err := exec.LookPath("adb"); err == nil {
+			adbBin = p
+		} else {
+			adbBin = "adb"
+		}
+	}
+	if adbPort <= 0 {
+		adbPort = 15037
+	}
+	keyPath := filepath.Join(dataDir, "adbkey")
+	return &Manager{
+		ADBBin:         adbBin,
+		ADBPort:        adbPort,
+		KeyPath:        keyPath,
+		ScrcpyJar:      scrcpyJar,
+		Store:          st,
+		Hub:            hub,
+		OnEvent:        onEvent,
+		activeSessions: map[string]*ActiveADBSession{},
+	}
+}
+
+func (m *Manager) ADBAvailable() bool {
+	_, err := exec.LookPath(m.ADBBin)
+	return err == nil
+}
+
+func (m *Manager) BaseArgs(serial string) []string {
+	args := []string{m.ADBBin, "-H", "127.0.0.1", "-P", strconv.Itoa(m.ADBPort)}
+	if serial != "" {
+		args = append(args, "-s", serial)
+	}
+	return args
+}
+
+func (m *Manager) Env() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "ADB_SERVER_SOCKET=") ||
+			strings.HasPrefix(kv, "ANDROID_ADB_SERVER_ADDRESS=") ||
+			strings.HasPrefix(kv, "ANDROID_ADB_SERVER_PORT=") ||
+			strings.HasPrefix(kv, "ANDROID_SERIAL=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	env = append(env, "ADB_VENDOR_KEYS="+m.KeyPath)
+	return env
+}
+
+func (m *Manager) runADB(timeout time.Duration, serial string, args ...string) (string, error) {
+	base := m.BaseArgs(serial)
+	full := append(base[1:], args...)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, base[0], full...)
+	cmd.Env = m.Env()
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return string(out), fmt.Errorf("adb %v failed: %w (%s)", args, err, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
+}
+
+// EnsureConnected connects the isolated ADB server to the device's loopback tunnel address.
+func (m *Manager) EnsureConnected(deviceID string) (string, error) {
+	dev, ok := m.Store.GetDevice(deviceID)
+	if !ok {
+		return "", store.ErrNotFound
+	}
+	if dev.Paused {
+		return "", tunnel.ErrDevicePaused
+	}
+	sess, err := m.Hub.Get(deviceID)
+	if err != nil {
+		return "", err
+	}
+	serial := sess.LoopbackAddr
+	out, err := m.runADB(8*time.Second, "", "connect", serial)
+	if err != nil {
+		return "", err
+	}
+	if strings.Contains(out, "failed") || strings.Contains(out, "refused") {
+		return "", fmt.Errorf("无法连接手机 ADB: %s", strings.TrimSpace(out))
+	}
+	return serial, nil
+}
+
+func (m *Manager) DisconnectADB(serial string) {
+	if serial == "" {
+		return
+	}
+	_, _ = m.runADB(3*time.Second, "", "disconnect", serial)
+}
+
+var allowedKeys = map[string]string{
+	"wake":  "KEYCODE_WAKEUP",
+	"sleep": "KEYCODE_SLEEP",
+	"back":  "KEYCODE_BACK",
+	"home":  "KEYCODE_HOME",
+}
+
+func (m *Manager) SendKey(deviceID, key string) error {
+	code, ok := allowedKeys[key]
+	if !ok {
+		return errors.New("不支持的快捷按键")
+	}
+	serial, err := m.EnsureConnected(deviceID)
+	if err != nil {
+		return err
+	}
+	_, err = m.runADB(5*time.Second, serial, "shell", "input", "keyevent", code)
+	return err
+}
+
+var (
+	reLevel   = regexp.MustCompile(`level:\s*(\d+)`)
+	reTemp    = regexp.MustCompile(`temperature:\s*(\d+)`)
+	reStatus  = regexp.MustCompile(`status:\s*(\d+)`)
+	reAwake   = regexp.MustCompile(`mWakefulness=(Awake|Dreaming)`)
+	reScreen  = regexp.MustCompile(`Display Power: state=ON`)
+	reLock    = regexp.MustCompile(`mDreamingLockscreen=true|isStatusBarKeyguard=true|mShowingLockscreen=true`)
+)
+
+func (m *Manager) QueryPhoneStatus(deviceID string) (PhoneStatus, error) {
+	serial, err := m.EnsureConnected(deviceID)
+	if err != nil {
+		return PhoneStatus{}, err
+	}
+	var st PhoneStatus
+	if bat, err := m.runADB(6*time.Second, serial, "shell", "dumpsys battery"); err == nil {
+		if m1 := reLevel.FindStringSubmatch(bat); len(m1) == 2 {
+			st.BatteryLevel, _ = strconv.Atoi(m1[1])
+		}
+		if m2 := reTemp.FindStringSubmatch(bat); len(m2) == 2 {
+			if t, e := strconv.Atoi(m2[1]); e == nil {
+				st.TempC = float64(t) / 10.0
+			}
+		}
+		if m3 := reStatus.FindStringSubmatch(bat); len(m3) == 2 {
+			st.Charging = m3[1] == "2" || m3[1] == "5"
+		}
+	}
+	if pwr, err := m.runADB(6*time.Second, serial, "shell", "dumpsys power"); err == nil {
+		st.ScreenOn = reAwake.MatchString(pwr) || reScreen.MatchString(pwr)
+	}
+	if win, err := m.runADB(6*time.Second, serial, "shell", "dumpsys window policy"); err == nil {
+		st.Locked = reLock.MatchString(win)
+	}
+	return st, nil
+}
+
+func (m *Manager) KickVisitor(fingerprint string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, s := range m.activeSessions {
+		if s.Fingerprint == fingerprint {
+			s.cancel()
+			delete(m.activeSessions, id)
+		}
+	}
+}
+
+func (m *Manager) KickDeviceADB(deviceID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, s := range m.activeSessions {
+		if s.DeviceID == deviceID {
+			s.cancel()
+			delete(m.activeSessions, id)
+		}
+	}
+}
+
+func (m *Manager) ActiveCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.activeSessions)
+}
+
+// ServeADBBridge handles /ws/adb from external cloudlatch-cli over Cloudflare 443 WSS.
+// Enforces Ed25519 challenge-response, web visitor approval, and real-payload idle auto-disconnect.
+func (m *Manager) ServeADBBridge(ws *websocket.Conn, remoteIP string) {
+	defer ws.Close()
+	_ = ws.SetReadDeadline(time.Now().Add(15 * time.Second))
+
+	_, rawHello, err := ws.ReadMessage()
+	if err != nil {
+		return
+	}
+	var hello proto.ADBHello
+	if err := json.Unmarshal(rawHello, &hello); err != nil || hello.DeviceID == "" || hello.PublicKey == "" {
+		_ = ws.WriteJSON(proto.ADBChallenge{Error: "无效的握手请求"})
+		return
+	}
+	pub, err := proto.ParsePublicKey(hello.PublicKey)
+	if err != nil {
+		_ = ws.WriteJSON(proto.ADBChallenge{Error: "无效的 Ed25519 公钥"})
+		return
+	}
+	dev, ok := m.Store.GetDevice(hello.DeviceID)
+	if !ok {
+		_ = ws.WriteJSON(proto.ADBChallenge{Error: "设备不存在"})
+		return
+	}
+	if dev.Paused || !dev.ADBEnabled {
+		_ = ws.WriteJSON(proto.ADBChallenge{Error: "该设备已暂停或未开启外部 ADB 接入"})
+		return
+	}
+
+	nonce := make([]byte, 32)
+	_, _ = rand.Read(nonce)
+	if err := ws.WriteJSON(proto.ADBChallenge{Nonce: base64.StdEncoding.EncodeToString(nonce)}); err != nil {
+		return
+	}
+
+	_, rawProof, err := ws.ReadMessage()
+	if err != nil {
+		return
+	}
+	var proof proto.ADBAuthProof
+	if err := json.Unmarshal(rawProof, &proof); err != nil {
+		return
+	}
+	sig, err := base64.StdEncoding.DecodeString(proof.Signature)
+	if err != nil || !ed25519.Verify(pub, nonce, sig) {
+		_ = ws.WriteJSON(proto.ADBAuthResult{Status: "rejected", Message: "Ed25519 签名校验失败"})
+		return
+	}
+
+	fp := proto.KeyFingerprint(pub)
+	host := strings.TrimSpace(hello.Hostname)
+	if host == "" {
+		host = "unknown-host"
+	}
+	vis, isNew, err := m.Store.UpsertVisitorRequest(hello.DeviceID, fp, hello.PublicKey, host, remoteIP)
+	if err != nil {
+		_ = ws.WriteJSON(proto.ADBAuthResult{Status: "error", Message: "保存访客记录失败"})
+		return
+	}
+	if isNew && m.OnEvent != nil {
+		m.OnEvent("visitor_pending", vis)
+	}
+
+	if vis.Status != "approved" {
+		msg := "已提交连接申请，请在 CloudLatch 控制台批准后重新连接"
+		if vis.Status == "revoked" {
+			msg = "该设备指纹已被管理员撤销访问权限"
+		}
+		_ = ws.WriteJSON(proto.ADBAuthResult{
+			Status:      vis.Status,
+			Message:     msg,
+			Fingerprint: fp,
+		})
+		return
+	}
+
+	agentSess, err := m.Hub.Get(hello.DeviceID)
+	if err != nil {
+		_ = ws.WriteJSON(proto.ADBAuthResult{Status: "error", Message: "目标手机当前离线", Fingerprint: fp})
+		return
+	}
+
+	stream, err := agentSess.OpenStream()
+	if err != nil {
+		_ = ws.WriteJSON(proto.ADBAuthResult{Status: "error", Message: "无法拉起手机 ADB 通道", Fingerprint: fp})
+		return
+	}
+	defer stream.Close()
+
+	// If approved for "once", consume the approval now.
+	if vis.Mode == "once" {
+		_, _ = m.Store.SetVisitorStatus(vis.ID, "revoked", "once")
+	}
+
+	idleSec := m.Store.Settings().ADBIdleTimeoutSec
+	if idleSec < 15 {
+		idleSec = 60
+	}
+	if err := ws.WriteJSON(proto.ADBAuthResult{
+		Status:         "approved",
+		Fingerprint:    fp,
+		IdleTimeoutSec: idleSec,
+	}); err != nil {
+		return
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sid := store.RandomHex(6)
+	m.mu.Lock()
+	m.activeSessions[sid] = &ActiveADBSession{
+		ID:          sid,
+		DeviceID:    hello.DeviceID,
+		Fingerprint: fp,
+		Hostname:    host,
+		StartedAt:   time.Now().Unix(),
+		cancel:      cancel,
+	}
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		delete(m.activeSessions, sid)
+		m.mu.Unlock()
+		if m.OnEvent != nil {
+			m.OnEvent("adb_session_change", nil)
+		}
+	}()
+	if m.OnEvent != nil {
+		m.OnEvent("adb_session_change", nil)
+	}
+
+	var lastPayload atomic.Int64
+	lastPayload.Store(time.Now().UnixNano())
+	var wsWriteMu sync.Mutex
+
+	ws.SetReadLimit(4 * 1024 * 1024)
+	_ = ws.SetReadDeadline(time.Now().Add(70 * time.Second))
+	ws.SetPongHandler(func(string) error {
+		// Pong keeps Cloudflare alive but does NOT reset lastPayload!
+		return ws.SetReadDeadline(time.Now().Add(70 * time.Second))
+	})
+
+	// Idle watchdog + 25s WSS ping loop
+	go func() {
+		pingTicker := time.NewTicker(25 * time.Second)
+		idleTicker := time.NewTicker(2 * time.Second)
+		defer pingTicker.Stop()
+		defer idleTicker.Stop()
+		idleDur := time.Duration(idleSec) * time.Second
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-pingTicker.C:
+				wsWriteMu.Lock()
+				err := ws.WriteControl(websocket.PingMessage, []byte("ka"), time.Now().Add(5*time.Second))
+				wsWriteMu.Unlock()
+				if err != nil {
+					cancel()
+					return
+				}
+			case <-idleTicker.C:
+				last := time.Unix(0, lastPayload.Load())
+				if time.Since(last) >= idleDur {
+					wsWriteMu.Lock()
+					_ = ws.WriteControl(
+						websocket.CloseMessage,
+						websocket.FormatCloseMessage(websocket.CloseNormalClosure, "idle_timeout"),
+						time.Now().Add(2*time.Second),
+					)
+					wsWriteMu.Unlock()
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+
+	// Cancel closes both ends cleanly.
+	go func() {
+		<-ctx.Done()
+		_ = stream.Close()
+		_ = ws.Close()
+	}()
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+
+	// WSS -> Phone ADB stream
+	go func() {
+		defer wg.Done()
+		defer cancel()
+		for {
+			msgType, data, err := ws.ReadMessage()
+			if err != nil {
+				return
+			}
+			if msgType != websocket.BinaryMessage || len(data) == 0 {
+				continue
+			}
+			lastPayload.Store(time.Now().UnixNano())
+			if _, err := stream.Write(data); err != nil {
+				return
+			}
+		}
+	}()
+
+	// Phone ADB stream -> WSS
+	go func() {
+		defer wg.Done()
+		defer cancel()
+		buf := make([]byte, 32*1024)
+		for {
+			n, err := stream.Read(buf)
+			if n > 0 {
+				lastPayload.Store(time.Now().UnixNano())
+				wsWriteMu.Lock()
+				werr := ws.WriteMessage(websocket.BinaryMessage, buf[:n])
+				wsWriteMu.Unlock()
+				if werr != nil {
+					return
+				}
+			}
+			if err != nil {
+				if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
+					return
+				}
+				return
+			}
+		}
+	}()
+
+	wg.Wait()
+}
