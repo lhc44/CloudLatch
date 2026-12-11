@@ -205,7 +205,7 @@ func (m *Manager) SendKey(deviceID, key string) error {
 	if err != nil {
 		return err
 	}
-	_, err = m.runADB(5*time.Second, serial, "shell", "input", "keyevent", code)
+	_, err = m.runADB(10*time.Second, serial, "shell", "input", "keyevent", code)
 	return err
 }
 

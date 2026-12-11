@@ -1,6 +1,7 @@
 package scrcpy
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
@@ -82,6 +83,7 @@ type Session struct {
 	remote  string
 	port    int
 	cmd     *exec.Cmd
+	cmdDone chan error
 
 	Video   net.Conn
 	Audio   net.Conn
@@ -176,28 +178,43 @@ func (s *Session) startServer(serverArgs []string, withControl bool, isAudio boo
 	fullArgs := append(append([]string{}, s.adbBase[1:]...), shellArgs...)
 	s.cmd = exec.Command(s.adbBase[0], fullArgs...)
 	s.cmd.Env = s.adbEnv
+	var stderrBuf bytes.Buffer
+	s.cmd.Stderr = &stderrBuf
 	if err := s.cmd.Start(); err != nil {
 		return fmt.Errorf("启动手机端 scrcpy 失败: %w", err)
 	}
+	s.cmdDone = make(chan error, 1)
+	go func() {
+		s.cmdDone <- s.cmd.Wait()
+	}()
 
-	deadline := time.Now().Add(12 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		select {
 		case <-s.closed:
 			return errors.New("会话已停止")
+		case exitErr := <-s.cmdDone:
+			msg := strings.TrimSpace(stderrBuf.String())
+			if len(msg) > 220 {
+				msg = msg[:220]
+			}
+			if msg != "" {
+				return fmt.Errorf("手机端 scrcpy 退出: %s", msg)
+			}
+			return fmt.Errorf("手机端 scrcpy 异常退出 (%v)", exitErr)
 		default:
 		}
-		conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", s.port), 500*time.Millisecond)
+		conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", s.port), 1500*time.Millisecond)
 		if err != nil {
-			time.Sleep(120 * time.Millisecond)
+			time.Sleep(150 * time.Millisecond)
 			continue
 		}
 		var dummy [1]byte
-		_ = conn.SetReadDeadline(time.Now().Add(600 * time.Millisecond))
+		_ = conn.SetReadDeadline(time.Now().Add(2500 * time.Millisecond))
 		_, err = io.ReadFull(conn, dummy[:])
 		if err != nil || dummy[0] != 0 {
 			_ = conn.Close()
-			time.Sleep(120 * time.Millisecond)
+			time.Sleep(150 * time.Millisecond)
 			continue
 		}
 		_ = conn.SetReadDeadline(time.Time{})
@@ -207,7 +224,7 @@ func (s *Session) startServer(serverArgs []string, withControl bool, isAudio boo
 			s.Video = conn
 		}
 		if withControl {
-			ctrl, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", s.port), 2*time.Second)
+			ctrl, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", s.port), 5*time.Second)
 			if err != nil {
 				_ = conn.Close()
 				s.Video = nil
@@ -236,7 +253,6 @@ func (s *Session) StartScreen(prof VideoProfile) error {
 		fmt.Sprintf("video_bit_rate=%d", prof.Bitrate),
 		"video_codec_options=i-frame-interval=2",
 		"log_level=error",
-		"wake_up=false",
 	}, true, false)
 }
 
@@ -406,16 +422,12 @@ func (s *Session) Close() {
 			}
 		}
 		if s.cmd != nil && s.cmd.Process != nil {
-			done := make(chan struct{})
-			go func() {
-				_ = s.cmd.Wait()
-				close(done)
-			}()
-			select {
-			case <-done:
-			case <-time.After(500 * time.Millisecond):
-				_ = s.cmd.Process.Kill()
-				<-done
+			_ = s.cmd.Process.Kill()
+			if s.cmdDone != nil {
+				select {
+				case <-s.cmdDone:
+				case <-time.After(500 * time.Millisecond):
+				}
 			}
 		}
 		if s.port > 0 {

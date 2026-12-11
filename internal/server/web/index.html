@@ -930,7 +930,16 @@ async function startMedia(kind) {
     qs += `&allow_bg=1`;
   }
 
-  const ms = new MediaSource();
+  const MS = window.MediaSource || window.ManagedMediaSource;
+  if (!MS) {
+    toast('当前浏览器不支持 MSE/ManagedMediaSource 播放');
+    stopMedia(kind, false);
+    return;
+  }
+  if (window.ManagedMediaSource && !window.MediaSource) {
+    el.disableRemotePlayback = true;
+  }
+  const ms = new MS();
   L.ms = ms;
   el.src = URL.createObjectURL(ms);
 
