@@ -86,7 +86,7 @@ func (m *Manager) ADBAvailable() bool {
 }
 
 func (m *Manager) BaseArgs(serial string) []string {
-	args := []string{m.ADBBin, "-H", "127.0.0.1", "-P", strconv.Itoa(m.ADBPort)}
+	args := []string{m.ADBBin, "-P", strconv.Itoa(m.ADBPort)}
 	if serial != "" {
 		args = append(args, "-s", serial)
 	}

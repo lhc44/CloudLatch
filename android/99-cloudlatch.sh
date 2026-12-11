@@ -10,6 +10,8 @@ DEVICE_ID="my-phone"
 DEVICE_TOKEN="REPLACE_WITH_DEVICE_TOKEN"
 ADB_PORT="5555"
 
+export SSL_CERT_DIR="/system/etc/security/cacerts"
+
 if [ "$(getprop service.adb.tcp.port)" != "$ADB_PORT" ]; then
   setprop service.adb.tcp.port "$ADB_PORT"
   stop adbd
@@ -18,9 +20,9 @@ fi
 
 [ -w /sys/power/wake_lock ] && echo "cloudlatch_agent" > /sys/power/wake_lock 2>/dev/null
 
-pkill -f "/data/local/cloudlatch/cloudlatch-agent" 2>/dev/null
+pkill -x cloudlatch-agent 2>/dev/null
 nohup /data/local/cloudlatch/cloudlatch-agent \
   -server "$SERVER_URL" \
   -device "$DEVICE_ID" \
   -token "$DEVICE_TOKEN" \
-  -target "127.0.0.1:${ADB_PORT}" >/dev/null 2>&1 &
+  -target "127.0.0.1:${ADB_PORT}" >/data/local/cloudlatch/agent.log 2>&1 </dev/null &

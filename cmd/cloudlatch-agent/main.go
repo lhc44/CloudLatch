@@ -1,6 +1,9 @@
 package main
 
 import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -12,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -53,9 +57,62 @@ func buildWSURL(raw string) (string, error) {
 	return u.String(), nil
 }
 
-func runOnce(wsURL, deviceID, token, targetAddr, model, androidVer string) error {
+var defaultFallbackDNS = []string{"223.5.5.5:53", "119.29.29.29:53", "1.1.1.1:53", "8.8.8.8:53"}
+
+func buildNetDialer(dnsServers []string) *net.Dialer {
+	d := &net.Dialer{Timeout: 12 * time.Second, KeepAlive: 30 * time.Second}
+	if _, err := os.Stat("/etc/resolv.conf"); err == nil {
+		return d
+	}
+	if len(dnsServers) == 0 {
+		dnsServers = defaultFallbackDNS
+	}
+	d.Resolver = &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			var lastErr error
+			base := &net.Dialer{Timeout: 4 * time.Second}
+			for _, srv := range dnsServers {
+				conn, err := base.DialContext(ctx, "udp", srv)
+				if err == nil {
+					return conn, nil
+				}
+				lastErr = err
+			}
+			return nil, lastErr
+		},
+	}
+	return d
+}
+
+func loadTLSConfig() *tls.Config {
+	pool, err := x509.SystemCertPool()
+	if err != nil || pool == nil {
+		pool = x509.NewCertPool()
+	}
+	// Android system CA directories (Android <=13 & Android 14+ Conscrypt APEX)
+	for _, dir := range []string{"/system/etc/security/cacerts", "/apex/com.android.conscrypt/cacerts"} {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			if pemData, err := os.ReadFile(filepath.Join(dir, e.Name())); err == nil {
+				pool.AppendCertsFromPEM(pemData)
+			}
+		}
+	}
+	return &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+}
+
+func runOnce(wsURL, deviceID, token, targetAddr, model, androidVer string, netDialer *net.Dialer, tlsCfg *tls.Config) error {
 	dialer := websocket.Dialer{
 		HandshakeTimeout: 15 * time.Second,
+		NetDialContext:   netDialer.DialContext,
+		TLSClientConfig:  tlsCfg,
 	}
 	hdr := http.Header{
 		"User-Agent": []string{"CloudLatch-Agent/" + agentVersion},
@@ -146,6 +203,7 @@ func main() {
 	deviceID := flag.String("device", "", "Device ID registered in CloudLatch")
 	token := flag.String("token", "", "Device token from CloudLatch console")
 	target := flag.String("target", "127.0.0.1:5555", "Local ADB daemon address on phone")
+	dnsFlag := flag.String("dns", strings.Join(defaultFallbackDNS, ","), "Fallback DNS servers when /etc/resolv.conf is absent (Android)")
 	flag.Parse()
 
 	if *serverURL == "" || *deviceID == "" || *token == "" {
@@ -156,6 +214,19 @@ func main() {
 		log.Fatalf("invalid server url: %v", err)
 	}
 
+	var dnsServers []string
+	for _, s := range strings.Split(*dnsFlag, ",") {
+		s = strings.TrimSpace(s)
+		if s != "" {
+			if !strings.Contains(s, ":") {
+				s += ":53"
+			}
+			dnsServers = append(dnsServers, s)
+		}
+	}
+	netDialer := buildNetDialer(dnsServers)
+	tlsCfg := loadTLSConfig()
+
 	model := getprop("ro.product.model")
 	androidVer := getprop("ro.build.version.release")
 
@@ -165,7 +236,7 @@ func main() {
 	backoff := 2 * time.Second
 	for {
 		start := time.Now()
-		err := runOnce(wsURL, *deviceID, *token, *target, model, androidVer)
+		err := runOnce(wsURL, *deviceID, *token, *target, model, androidVer, netDialer, tlsCfg)
 		log.Printf("[agent] disconnected: %v", err)
 		if time.Since(start) > 30*time.Second {
 			backoff = 2 * time.Second
