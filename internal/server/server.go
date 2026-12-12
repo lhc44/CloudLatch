@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -473,6 +474,10 @@ func (s *Server) handleDeviceAction(w http.ResponseWriter, r *http.Request) {
 		s.stopDeviceLeases(id, "")
 		authorized, msg, err := s.ADB.ReauthDevice(id)
 		if err != nil {
+			if errors.Is(err, tunnel.ErrDeviceOffline) {
+				writeJSON(w, http.StatusConflict, map[string]string{"error": "设备当前离线，请先在手机端启动 cloudlatch-agent"})
+				return
+			}
 			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 			return
 		}
@@ -611,6 +616,21 @@ func (s *Server) handleVisitorAction(w http.ResponseWriter, r *http.Request) {
 			req.Mode = "permanent"
 		}
 		vis, err := s.Store.SetVisitorStatus(id, "approved", req.Mode)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "访客记录不存在"})
+			return
+		}
+		s.broadcast("state", nil)
+		writeJSON(w, http.StatusOK, vis)
+	case "alias":
+		var req struct {
+			Alias string `json:"alias"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "参数错误"})
+			return
+		}
+		vis, err := s.Store.SetVisitorAlias(id, req.Alias)
 		if err != nil {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "访客记录不存在"})
 			return

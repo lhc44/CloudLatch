@@ -35,6 +35,7 @@ type Visitor struct {
 	Fingerprint string `json:"fingerprint"`
 	PublicKey   string `json:"public_key"`
 	Hostname    string `json:"hostname"`
+	Alias       string `json:"alias,omitempty"`
 	RemoteIP    string `json:"remote_ip"`
 	DeviceID    string `json:"device_id"`
 	Status      string `json:"status"` // pending, approved, revoked
@@ -268,6 +269,26 @@ func (s *Store) SetVisitorStatus(id, status, mode string) (Visitor, error) {
 			if mode != "" {
 				v.Mode = mode
 			}
+			v.UpdatedAt = time.Now().Unix()
+			if err := s.saveLocked(); err != nil {
+				return Visitor{}, err
+			}
+			return *v, nil
+		}
+	}
+	return Visitor{}, ErrNotFound
+}
+
+func (s *Store) SetVisitorAlias(id, alias string) (Visitor, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	alias = strings.TrimSpace(alias)
+	if len([]rune(alias)) > 48 {
+		alias = string([]rune(alias)[:48])
+	}
+	for _, v := range s.data.Visitors {
+		if v.ID == id {
+			v.Alias = alias
 			v.UpdatedAt = time.Now().Unix()
 			if err := s.saveLocked(); err != nil {
 				return Visitor{}, err

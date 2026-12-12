@@ -160,8 +160,10 @@
 
   .pill-group {
     display: inline-flex; align-items: center; gap: 4px; padding: 4px;
+    max-width: 100%; overflow-x: auto; scrollbar-width: none;
     background: var(--well-bg); border: 1px solid var(--well-border); border-radius: 999px;
   }
+  .pill-group::-webkit-scrollbar { display: none; }
   .pill-btn {
     border: none; background: transparent; color: var(--text-dim);
     padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 500;
@@ -292,6 +294,14 @@
     .mobile-hide { display: none; }
     .wrap { padding: 10px 10px 44px; }
     .glass-card { padding: 14px; }
+    #opsTabs {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+      width: 100%; border-radius: var(--r-inner); overflow: visible;
+    }
+    #opsTabs .pill-btn {
+      padding: 7px 8px; font-size: 12px; text-align: center;
+      border-radius: 10px;
+    }
   }
 </style>
 </head>
@@ -580,6 +590,10 @@ const leases = {
   mic:    { id: null, ctrl: null, ms: null, sb: null, queue: [], active: false, ready: false, autoPaused: false },
 };
 
+function escHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
 function toast(msg) {
   const el = $('toast');
   el.textContent = msg;
@@ -766,23 +780,29 @@ function renderAll() {
   const vis = state.visitors || [];
   const pending = vis.filter(v => v.status === 'pending').length;
   $('pendingCount').textContent = pending > 0 ? `(${pending})` : '';
-  $('visitorList').innerHTML = vis.length ? vis.map(v => `
+  $('visitorList').innerHTML = vis.length ? vis.map(v => {
+    const title = v.alias ? escHtml(v.alias) : escHtml(v.hostname);
+    const origHost = v.alias ? `<span class="meta-line">(${escHtml(v.hostname)})</span>` : '';
+    return `
     <div class="list-item">
       <div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <strong>${v.hostname}</strong>
+          <strong>${title}</strong>
+          ${origHost}
           <span class="badge ${v.status === 'approved' ? 'online' : v.status === 'pending' ? 'warn' : 'danger'}">${v.status}</span>
-          <span class="meta-line">设备: ${v.device_id}</span>
+          <span class="meta-line">设备: ${escHtml(v.device_id)}</span>
         </div>
-        <div class="meta-line" style="margin-top:4px;">指纹: ${v.fingerprint} · IP: ${v.remote_ip || '-'} · 模式: ${v.mode}</div>
+        <div class="meta-line" style="margin-top:4px;">指纹: ${escHtml(v.fingerprint)} · IP: ${escHtml(v.remote_ip || '-')} · 模式: ${escHtml(v.mode)}</div>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button class="btn btn-sm" onclick="renameVisitor('${v.id}')">重命名</button>
         ${v.status !== 'approved' ? `<button class="btn btn-sm btn-primary" onclick="approveVisitor('${v.id}','permanent')">永久批准</button>` : ''}
         ${v.status !== 'approved' ? `<button class="btn btn-sm btn-sky" onclick="approveVisitor('${v.id}','once')">单次批准</button>` : ''}
         ${v.status === 'approved' ? `<button class="btn btn-sm btn-danger" onclick="revokeVisitor('${v.id}')">撤销断开</button>` : ''}
         <button class="btn btn-sm" onclick="deleteVisitor('${v.id}')">删除</button>
       </div>
-    </div>`).join('') : '<div class="meta-line">暂无外部 ADB 访客申请</div>';
+    </div>`;
+  }).join('') : '<div class="meta-line">暂无外部 ADB 访客申请</div>';
 }
 
 $('copyAiPromptBtn').addEventListener('click', () => {
@@ -864,6 +884,17 @@ async function deleteDevice(id) {
 async function approveVisitor(id, mode) {
   try { await api(`/api/visitors/${id}/approve`, { method: 'POST', body: JSON.stringify({ mode }) }); toast('已批准该访客'); await refreshState(); }
   catch (e) { toast(e.message); }
+}
+async function renameVisitor(id) {
+  const v = (state.visitors || []).find(x => x.id === id);
+  const cur = v ? (v.alias || '') : '';
+  const val = prompt('设置访客别名（留空则恢复显示原主机名）', cur);
+  if (val === null) return;
+  try {
+    await api(`/api/visitors/${encodeURIComponent(id)}/alias`, { method: 'POST', body: JSON.stringify({ alias: val.trim() }) });
+    toast(val.trim() ? '访客别名已保存' : '已清除别名');
+    await refreshState();
+  } catch (e) { toast(e.message); }
 }
 async function revokeVisitor(id) {
   try { await api(`/api/visitors/${id}/revoke`, { method: 'POST' }); toast('已撤销并断开'); await refreshState(); }
