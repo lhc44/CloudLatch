@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -67,13 +68,20 @@ func buildNetDialer(dnsServers []string) *net.Dialer {
 	if len(dnsServers) == 0 {
 		dnsServers = defaultFallbackDNS
 	}
+	var next atomic.Uint64
 	d.Resolver = &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			if network == "" {
+				network = "udp"
+			}
 			var lastErr error
 			base := &net.Dialer{Timeout: 4 * time.Second}
-			for _, srv := range dnsServers {
-				conn, err := base.DialContext(ctx, "udp", srv)
+			n := len(dnsServers)
+			start := int((next.Add(1) - 1) % uint64(n))
+			for i := 0; i < n; i++ {
+				srv := dnsServers[(start+i)%n]
+				conn, err := base.DialContext(ctx, network, srv)
 				if err == nil {
 					return conn, nil
 				}
