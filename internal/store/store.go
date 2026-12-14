@@ -50,6 +50,7 @@ type Settings struct {
 	WebBgCutoffSec    int    `json:"web_bg_cutoff_sec"`    // default 15
 	WebFgCapMin       int    `json:"web_fg_cap_min"`       // default 30 (0 = unlimited)
 	PublicURL         string `json:"public_url"`           // e.g. https://phone.spacesi.dpdns.org
+	LANServer         string `json:"lan_server,omitempty"` // e.g. http://192.168.31.157:8792
 	AdminPassHash     string `json:"admin_pass_hash,omitempty"`
 	CookieSecret      string `json:"cookie_secret,omitempty"`
 }

@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -26,6 +27,7 @@ type AgentSession struct {
 	Model          string
 	AndroidVersion string
 	AgentVersion   string
+	Route          string // "lan" or "cf"
 	ConnectedAt    int64
 	LoopbackAddr   string
 	ActiveStreams  int64
@@ -74,6 +76,7 @@ func NewHub(onChange func()) *Hub {
 
 type OnlineInfo struct {
 	Online         bool   `json:"online"`
+	Route          string `json:"route,omitempty"` // "lan" or "cf"
 	ConnectedAt    int64  `json:"connected_at,omitempty"`
 	LoopbackAddr   string `json:"loopback_addr,omitempty"`
 	Model          string `json:"model,omitempty"`
@@ -93,6 +96,7 @@ func (h *Hub) Status(deviceID string) OnlineInfo {
 	sess.mu.Unlock()
 	return OnlineInfo{
 		Online:         true,
+		Route:          sess.Route,
 		ConnectedAt:    sess.ConnectedAt,
 		LoopbackAddr:   sess.LoopbackAddr,
 		Model:          sess.Model,
@@ -109,6 +113,19 @@ func (h *Hub) Get(deviceID string) (*AgentSession, error) {
 		return nil, ErrDeviceOffline
 	}
 	return sess, nil
+}
+
+// SendControl pushes a tiny out-of-band TextMessage control frame to a connected agent.
+func (h *Hub) SendControl(deviceID string, ctrl proto.AgentControl) error {
+	sess, err := h.Get(deviceID)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(ctrl)
+	if err != nil {
+		return err
+	}
+	return sess.ws.WriteText(raw)
 }
 
 func (h *Hub) Disconnect(deviceID string) {
@@ -128,12 +145,19 @@ func (h *Hub) Disconnect(deviceID string) {
 
 // ServeAgent registers a remote phone WebSocket connection, starts an on-demand
 // loopback listener for the server's isolated ADB daemon, and blocks until closed.
-func (h *Hub) ServeAgent(ws *websocket.Conn, hello proto.AgentHello) error {
+func (h *Hub) ServeAgent(ws *websocket.Conn, hello proto.AgentHello, route string) error {
+	if route == "" {
+		route = "cf"
+	}
+	readTimeout := 75 * time.Second
+	if route == "lan" {
+		readTimeout = 25 * time.Second
+	}
 	ws.SetReadLimit(4 * 1024 * 1024)
 	ws.SetPongHandler(func(string) error {
-		return ws.SetReadDeadline(time.Now().Add(75 * time.Second))
+		return ws.SetReadDeadline(time.Now().Add(readTimeout))
 	})
-	_ = ws.SetReadDeadline(time.Now().Add(75 * time.Second))
+	_ = ws.SetReadDeadline(time.Now().Add(readTimeout))
 
 	wsConn := proto.NewWSConn(ws)
 	cfg := yamux.DefaultConfig()
@@ -158,6 +182,7 @@ func (h *Hub) ServeAgent(ws *websocket.Conn, hello proto.AgentHello) error {
 		Model:          hello.Model,
 		AndroidVersion: hello.AndroidVersion,
 		AgentVersion:   hello.AgentVersion,
+		Route:          route,
 		ConnectedAt:    time.Now().Unix(),
 		LoopbackAddr:   ln.Addr().String(),
 		ws:             wsConn,
@@ -178,9 +203,13 @@ func (h *Hub) ServeAgent(ws *websocket.Conn, hello proto.AgentHello) error {
 		h.onChange()
 	}
 
-	// Standby WebSocket Ping loop (every 30s, ~4 bytes, keeps Cloudflare <100s timeout happy).
+	// Standby WebSocket Ping loop (30s on Cloudflare, 10s on LAN for faster failover when leaving Wi-Fi).
+	pingInterval := 30 * time.Second
+	if route == "lan" {
+		pingInterval = 10 * time.Second
+	}
 	go func() {
-		ticker := time.NewTicker(30 * time.Second)
+		ticker := time.NewTicker(pingInterval)
 		defer ticker.Stop()
 		for {
 			select {

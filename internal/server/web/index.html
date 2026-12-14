@@ -556,6 +556,11 @@
           <input type="text" id="setPublicUrl" placeholder="https://phone.spacesi.dpdns.org" />
           <div class="meta-line">用于生成手机端与外部电脑一键命令</div>
         </div>
+        <div class="sub-card">
+          <div class="sub-title"><span>内网直连地址（可选）</span></div>
+          <input type="text" id="setLanServer" placeholder="http://192.168.31.157:8792" />
+          <div class="meta-line">回家时手机优先直连内网，离开自动降级 Cloudflare</div>
+        </div>
       </div>
       <div style="margin-top:12px;display:flex;justify-content:flex-end;">
         <button class="btn btn-primary" id="savePolicyBtn">保存风控策略</button>
@@ -790,8 +795,9 @@ function renderAll() {
   const cur = devs.find(d => d.id === currentDeviceId);
   const badge = $('devStatusBadge');
   if (cur && cur.online) {
+    const routeTag = cur.route === 'lan' ? '内网直连' : 'Cloudflare';
     badge.className = 'badge online';
-    badge.textContent = cur.active_streams > 0 ? `活跃 (${cur.active_streams} 流)` : '待机在线 (近零流量)';
+    badge.textContent = cur.active_streams > 0 ? `${routeTag} · 活跃 (${cur.active_streams} 流)` : `${routeTag} · 待机在线`;
   } else {
     badge.className = 'badge';
     badge.textContent = cur ? '离线' : '未添加设备';
@@ -806,6 +812,7 @@ function renderAll() {
   $('setBgCutoff').value = cfg.web_bg_cutoff_sec || 15;
   $('setFgCap').value = cfg.web_fg_cap_min ?? 30;
   $('setPublicUrl').value = cfg.public_url || location.origin;
+  $('setLanServer').value = cfg.lan_server || '';
 
   const pubUrl = cfg.public_url || location.origin;
   const idleSec = cfg.adb_idle_timeout_sec || 60;
@@ -828,6 +835,7 @@ function renderAll() {
             <strong>${d.name}</strong>
             <span class="meta-line">${d.id}</span>
             <span class="badge ${d.online ? 'online' : ''}">${d.online ? '在线' : '离线'}</span>
+            ${d.online ? `<span class="badge ${d.route === 'lan' ? 'online' : 'sky'}">${d.route === 'lan' ? '内网直连' : 'Cloudflare'}</span>` : ''}
             ${d.paused ? '<span class="badge warn">已暂停</span>' : ''}
             ${d.model ? `<span class="meta-line">${d.model} · Android ${d.android_version || '?'}</span>` : ''}
           </div>
@@ -835,6 +843,7 @@ function renderAll() {
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <button class="btn btn-sm btn-primary" onclick="copyDeviceAIPrompt('${d.id}')">复制发给 AI</button>
+          <button class="btn btn-sm btn-sky" onclick="tryDeviceLAN('${d.id}')">探测切内网</button>
           <button class="btn btn-sm" onclick="reauthDevice('${d.id}')">重新授权 ADB</button>
           <button class="btn btn-sm btn-sky" onclick="copyText('${agentCmd.replace(/'/g, "\\'")}')">复制手机端命令</button>
           <button class="btn btn-sm" onclick="toggleDeviceADB('${d.id}', ${!d.adb_enabled})">${d.adb_enabled ? '外部ADB: 开' : '外部ADB: 关'}</button>
@@ -935,6 +944,22 @@ $('addDeviceBtn').addEventListener('click', async () => {
     await refreshState();
   } catch (e) { toast(e.message); }
 });
+
+async function tryDeviceLAN(id) {
+  const lan = ($('setLanServer').value || state.settings?.lan_server || '').trim();
+  if (!lan) {
+    toast('请先在「风控与断流」填写内网直连地址（如 http://192.168.31.157:8792）并保存');
+    return;
+  }
+  try {
+    const r = await api(`/api/devices/${encodeURIComponent(id)}/try-lan`, {
+      method: 'POST',
+      body: JSON.stringify({ lan_server: lan }),
+    });
+    toast(r.message || '已下发内网探测指令');
+    setTimeout(refreshState, 2200);
+  } catch (e) { toast(e.message); }
+}
 
 async function toggleDevicePause(id, paused) {
   const dev = (state.devices || []).find(d => d.id === id);
@@ -1053,6 +1078,7 @@ $('savePolicyBtn').addEventListener('click', async () => {
         web_bg_cutoff_sec: parseInt($('setBgCutoff').value, 10),
         web_fg_cap_min: parseInt($('setFgCap').value, 10),
         public_url: $('setPublicUrl').value.trim(),
+        lan_server: $('setLanServer').value.trim(),
       }),
     });
     toast('风控与断流策略已保存');

@@ -180,6 +180,14 @@ func (s *Server) activeScreenLease(deviceID string) *MediaLease {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
+	// Lightweight health/LAN probe endpoint (no auth required)
+	mux.HandleFunc("/ping", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+
 	// WebSocket endpoints (bypass browser SSO cookie; use own token / Ed25519 auth)
 	mux.HandleFunc("/ws/agent", s.handleAgentWS)
 	mux.HandleFunc("/ws/adb", s.handleADBWS)
@@ -293,9 +301,10 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	devs := s.Store.ListDevices()
 	type devView struct {
 		store.Device
-		Online         bool   `json:"online"`
-		ConnectedAt    int64  `json:"connected_at,omitempty"`
-		ActiveStreams  int64  `json:"active_streams"`
+		Online         bool     `json:"online"`
+		Route          string   `json:"route,omitempty"`
+		ConnectedAt    int64    `json:"connected_at,omitempty"`
+		ActiveStreams  int64    `json:"active_streams"`
 		ActiveMedia    []string `json:"active_media"`
 	}
 	s.leaseMu.Lock()
@@ -311,6 +320,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		v := devView{
 			Device:        d,
 			Online:        info.Online,
+			Route:         info.Route,
 			ConnectedAt:   info.ConnectedAt,
 			ActiveStreams: info.ActiveStreams,
 			ActiveMedia:   mediaByDev[d.ID],
@@ -354,6 +364,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 			"web_bg_cutoff_sec":    cfg.WebBgCutoffSec,
 			"web_fg_cap_min":       cfg.WebFgCapMin,
 			"public_url":           pubURL,
+			"lan_server":           cfg.LANServer,
 		},
 		"capabilities": map[string]any{
 			"adb_ready":        s.ADB.ADBAvailable(),
@@ -469,6 +480,29 @@ func (s *Server) handleDeviceAction(w http.ResponseWriter, r *http.Request) {
 		}
 		s.broadcast("state", nil)
 		writeJSON(w, http.StatusOK, dev)
+
+	case "try-lan":
+		var req struct {
+			LANServer string `json:"lan_server"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		lan := strings.TrimRight(strings.TrimSpace(req.LANServer), "/")
+		if lan == "" {
+			lan = strings.TrimRight(strings.TrimSpace(s.Store.Settings().LANServer), "/")
+		}
+		if err := s.Hub.SendControl(id, proto.AgentControl{Cmd: "try_lan", LANServer: lan}); err != nil {
+			if errors.Is(err, tunnel.ErrDeviceOffline) {
+				writeJSON(w, http.StatusConflict, map[string]string{"error": "设备当前离线，无法下发探测指令"})
+				return
+			}
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		msg := "已下发内网探测指令：若内网可达将自动秒切，否则保持当前外网连接"
+		if lan == "" {
+			msg = "已清空内网地址并通知设备切回外网"
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": msg})
 
 	case "reauth":
 		s.stopDeviceLeases(id, "")
@@ -661,6 +695,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		WebBgCutoffSec    *int    `json:"web_bg_cutoff_sec"`
 		WebFgCapMin       *int    `json:"web_fg_cap_min"`
 		PublicURL         *string `json:"public_url"`
+		LANServer         *string `json:"lan_server"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "参数错误"})
@@ -678,6 +713,9 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.PublicURL != nil {
 			st.PublicURL = strings.TrimRight(strings.TrimSpace(*req.PublicURL), "/")
+		}
+		if req.LANServer != nil {
+			st.LANServer = strings.TrimRight(strings.TrimSpace(*req.LANServer), "/")
 		}
 	})
 	s.broadcast("state", nil)
@@ -935,9 +973,13 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		_ = ws.Close()
 		return
 	}
-	log.Printf("[agent] connected device=%s model=%s target=%s", hello.DeviceID, hello.Model, hello.TargetAddr)
-	if err := s.Hub.ServeAgent(ws, hello); err != nil {
-		log.Printf("[agent] disconnected device=%s err=%v", hello.DeviceID, err)
+	route := "cf"
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-CloudLatch-Route")), "lan") {
+		route = "lan"
+	}
+	log.Printf("[agent] connected device=%s route=%s model=%s target=%s", hello.DeviceID, route, hello.Model, hello.TargetAddr)
+	if err := s.Hub.ServeAgent(ws, hello, route); err != nil {
+		log.Printf("[agent] disconnected device=%s route=%s err=%v", hello.DeviceID, route, err)
 	}
 	_, _ = s.Store.UpdateDevice(hello.DeviceID, func(d *store.Device) {
 		d.LastSeen = time.Now().Unix()

@@ -14,15 +14,21 @@ import (
 )
 
 // WSConn adapts a gorilla/websocket.Conn to net.Conn for yamux multiplexing.
+// BinaryMessage frames carry yamux traffic; TextMessage frames carry lightweight out-of-band control JSON.
 type WSConn struct {
 	ws      *websocket.Conn
 	readMu  sync.Mutex
 	writeMu sync.Mutex
 	reader  io.Reader
+	onText  func([]byte)
 }
 
 func NewWSConn(ws *websocket.Conn) *WSConn {
 	return &WSConn{ws: ws}
+}
+
+func (c *WSConn) SetTextHandler(fn func([]byte)) {
+	c.onText = fn
 }
 
 func (c *WSConn) Read(p []byte) (int, error) {
@@ -33,6 +39,12 @@ func (c *WSConn) Read(p []byte) (int, error) {
 			msgType, r, err := c.ws.NextReader()
 			if err != nil {
 				return 0, err
+			}
+			if msgType == websocket.TextMessage {
+				if raw, rerr := io.ReadAll(io.LimitReader(r, 4096)); rerr == nil && c.onText != nil {
+					go c.onText(raw)
+				}
+				continue
 			}
 			if msgType != websocket.BinaryMessage {
 				continue
@@ -58,6 +70,12 @@ func (c *WSConn) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	return len(p), nil
+}
+
+func (c *WSConn) WriteText(p []byte) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	return c.ws.WriteMessage(websocket.TextMessage, p)
 }
 
 func (c *WSConn) WritePing() error {
@@ -87,6 +105,12 @@ type AgentHello struct {
 type AgentAck struct {
 	OK    bool   `json:"ok"`
 	Error string `json:"error,omitempty"`
+}
+
+// AgentControl is pushed on-demand over an existing agent WebSocket as a tiny TextMessage frame.
+type AgentControl struct {
+	Cmd       string `json:"cmd"`                  // "try_lan"
+	LANServer string `json:"lan_server,omitempty"` // e.g. "http://192.168.31.157:8792"
 }
 
 // ADBHello is sent from cloudlatch-cli to /ws/adb.

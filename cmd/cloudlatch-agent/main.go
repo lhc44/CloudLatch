@@ -116,9 +116,64 @@ func loadTLSConfig() *tls.Config {
 	return &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
 }
 
-func runOnce(wsURL, deviceID, token, targetAddr, model, androidVer string, netDialer *net.Dialer, tlsCfg *tls.Config) error {
+func lanConfigPath() string {
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		return filepath.Join(filepath.Dir(exe), "lan_server.conf")
+	}
+	return "/data/local/cloudlatch/lan_server.conf"
+}
+
+func loadLANServer(flagVal string) string {
+	if v := strings.TrimRight(strings.TrimSpace(flagVal), "/"); v != "" {
+		return v
+	}
+	if raw, err := os.ReadFile(lanConfigPath()); err == nil {
+		return strings.TrimRight(strings.TrimSpace(string(raw)), "/")
+	}
+	return ""
+}
+
+func saveLANServer(v string) {
+	v = strings.TrimRight(strings.TrimSpace(v), "/")
+	p := lanConfigPath()
+	if v == "" {
+		_ = os.Remove(p)
+		return
+	}
+	_ = os.WriteFile(p, []byte(v+"\n"), 0o600)
+}
+
+func probeLAN(lanBase string, netDialer *net.Dialer, tlsCfg *tls.Config) bool {
+	lanBase = strings.TrimRight(strings.TrimSpace(lanBase), "/")
+	if lanBase == "" {
+		return false
+	}
+	if !strings.Contains(lanBase, "://") {
+		lanBase = "http://" + lanBase
+	}
+	client := &http.Client{
+		Timeout: 1500 * time.Millisecond,
+		Transport: &http.Transport{
+			DialContext:       netDialer.DialContext,
+			TLSClientConfig:   tlsCfg,
+			DisableKeepAlives: true,
+		},
+	}
+	resp, err := client.Get(lanBase + "/ping")
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
+func runOnce(wsURL, deviceID, token, targetAddr, model, androidVer string, isLAN bool, netDialer *net.Dialer, tlsCfg *tls.Config, onControl func(proto.AgentControl) bool) (bool, error) {
+	handshakeTimeout := 15 * time.Second
+	if isLAN {
+		handshakeTimeout = 3 * time.Second
+	}
 	dialer := websocket.Dialer{
-		HandshakeTimeout: 15 * time.Second,
+		HandshakeTimeout: handshakeTimeout,
 		NetDialContext:   netDialer.DialContext,
 		TLSClientConfig:  tlsCfg,
 	}
@@ -127,7 +182,7 @@ func runOnce(wsURL, deviceID, token, targetAddr, model, androidVer string, netDi
 	}
 	ws, _, err := dialer.Dial(wsURL, hdr)
 	if err != nil {
-		return fmt.Errorf("dial %s: %w", wsURL, err)
+		return false, fmt.Errorf("dial %s: %w", wsURL, err)
 	}
 	defer ws.Close()
 
@@ -140,43 +195,68 @@ func runOnce(wsURL, deviceID, token, targetAddr, model, androidVer string, netDi
 		AgentVersion:   agentVersion,
 	}
 	if err := ws.WriteJSON(hello); err != nil {
-		return fmt.Errorf("send hello: %w", err)
+		return false, fmt.Errorf("send hello: %w", err)
 	}
 
 	_ = ws.SetReadDeadline(time.Now().Add(15 * time.Second))
 	_, rawAck, err := ws.ReadMessage()
 	if err != nil {
-		return fmt.Errorf("read ack: %w", err)
+		return false, fmt.Errorf("read ack: %w", err)
 	}
 	var ack proto.AgentAck
 	if err := json.Unmarshal(rawAck, &ack); err != nil || !ack.OK {
-		return fmt.Errorf("auth rejected: %s", ack.Error)
+		return false, fmt.Errorf("auth rejected: %s", ack.Error)
 	}
 
-	// Reset read deadline; server pings every 30s to keep Cloudflare 443 WSS alive.
-	_ = ws.SetReadDeadline(time.Now().Add(75 * time.Second))
+	readTimeout := 75 * time.Second
+	if isLAN {
+		readTimeout = 25 * time.Second
+	}
+	_ = ws.SetReadDeadline(time.Now().Add(readTimeout))
 	ws.SetPingHandler(func(appData string) error {
-		_ = ws.SetReadDeadline(time.Now().Add(75 * time.Second))
+		_ = ws.SetReadDeadline(time.Now().Add(readTimeout))
 		return ws.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(5*time.Second))
 	})
 
 	wsConn := proto.NewWSConn(ws)
+	var switchMu sync.Mutex
+	switched := false
+	wsConn.SetTextHandler(func(raw []byte) {
+		var ctrl proto.AgentControl
+		if err := json.Unmarshal(raw, &ctrl); err != nil {
+			return
+		}
+		if onControl != nil && onControl(ctrl) {
+			switchMu.Lock()
+			switched = true
+			switchMu.Unlock()
+			_ = ws.Close()
+		}
+	})
+
 	cfg := yamux.DefaultConfig()
 	cfg.EnableKeepAlive = false
 	cfg.LogOutput = io.Discard
 
 	mux, err := yamux.Server(wsConn, cfg)
 	if err != nil {
-		return fmt.Errorf("yamux server init: %w", err)
+		return false, fmt.Errorf("yamux server init: %w", err)
 	}
 	defer mux.Close()
 
-	log.Printf("[agent] online (standby mode) -> %s (target=%s)", wsURL, targetAddr)
+	routeLabel := "cloudflare"
+	if isLAN {
+		routeLabel = "lan"
+	}
+	log.Printf("[agent] online (%s standby) -> %s (target=%s)", routeLabel, wsURL, targetAddr)
 
 	for {
 		stream, err := mux.Accept()
 		if err != nil {
-			return fmt.Errorf("tunnel closed: %w", err)
+			switchMu.Lock()
+			wasSwitched := switched
+			switchMu.Unlock()
+			return wasSwitched, fmt.Errorf("tunnel closed: %w", err)
 		}
 		go handleStream(stream, targetAddr)
 	}
@@ -208,6 +288,7 @@ func handleStream(stream net.Conn, targetAddr string) {
 
 func main() {
 	serverURL := flag.String("server", "", "CloudLatch server URL (e.g. https://phone.spacesi.dpdns.org)")
+	lanServerFlag := flag.String("lan-server", "", "Optional LAN server URL (e.g. http://192.168.31.157:8792)")
 	deviceID := flag.String("device", "", "Device ID registered in CloudLatch")
 	token := flag.String("token", "", "Device token from CloudLatch console")
 	target := flag.String("target", "127.0.0.1:5555", "Local ADB daemon address on phone")
@@ -215,9 +296,9 @@ func main() {
 	flag.Parse()
 
 	if *serverURL == "" || *deviceID == "" || *token == "" {
-		log.Fatal("usage: cloudlatch-agent -server https://your-domain -device <id> -token <token> [-target 127.0.0.1:5555]")
+		log.Fatal("usage: cloudlatch-agent -server https://your-domain -device <id> -token <token> [-lan-server http://192.168.x.x:8792] [-target 127.0.0.1:5555]")
 	}
-	wsURL, err := buildWSURL(*serverURL)
+	wanWSURL, err := buildWSURL(*serverURL)
 	if err != nil {
 		log.Fatalf("invalid server url: %v", err)
 	}
@@ -235,6 +316,12 @@ func main() {
 	netDialer := buildNetDialer(dnsServers)
 	tlsCfg := loadTLSConfig()
 
+	var lanMu sync.RWMutex
+	lanBase := loadLANServer(*lanServerFlag)
+	if lanBase != "" {
+		log.Printf("[agent] loaded LAN server: %s", lanBase)
+	}
+
 	model := getprop("ro.product.model")
 	androidVer := getprop("ro.build.version.release")
 
@@ -244,9 +331,53 @@ func main() {
 	backoff := 2 * time.Second
 	for {
 		start := time.Now()
-		err := runOnce(wsURL, *deviceID, *token, *target, model, androidVer, netDialer, tlsCfg)
+		lanMu.RLock()
+		curLAN := lanBase
+		lanMu.RUnlock()
+
+		dialURL := wanWSURL
+		isLAN := false
+		if curLAN != "" && probeLAN(curLAN, netDialer, tlsCfg) {
+			if u, uerr := buildWSURL(curLAN); uerr == nil {
+				dialURL = u
+				isLAN = true
+			}
+		}
+
+		switched, err := runOnce(dialURL, *deviceID, *token, *target, model, androidVer, isLAN, netDialer, tlsCfg, func(ctrl proto.AgentControl) bool {
+			if ctrl.Cmd != "try_lan" {
+				return false
+			}
+			newLAN := strings.TrimRight(strings.TrimSpace(ctrl.LANServer), "/")
+			lanMu.Lock()
+			lanBase = newLAN
+			lanMu.Unlock()
+			saveLANServer(newLAN)
+
+			if newLAN == "" {
+				if isLAN {
+					log.Printf("[agent] LAN cleared via web control, switching back to Cloudflare")
+					return true
+				}
+				return false
+			}
+			if isLAN {
+				log.Printf("[agent] already on LAN (%s)", newLAN)
+				return false
+			}
+			if probeLAN(newLAN, netDialer, tlsCfg) {
+				log.Printf("[agent] LAN %s reachable! Switching from Cloudflare -> LAN", newLAN)
+				return true
+			}
+			log.Printf("[agent] LAN %s unreachable, staying on Cloudflare", newLAN)
+			return false
+		})
+		if switched {
+			backoff = 2 * time.Second
+			continue
+		}
 		log.Printf("[agent] disconnected: %v", err)
-		if time.Since(start) > 30*time.Second {
+		if time.Since(start) > 30*time.Second || isLAN {
 			backoff = 2 * time.Second
 		}
 		select {
