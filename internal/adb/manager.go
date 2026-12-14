@@ -67,6 +67,7 @@ type Manager struct {
 	activeSessions  map[string]*ActiveADBSession
 	connectedSerial map[string]string
 	warmShells      map[string]*warmShell
+	uiDaemons       map[string]*uiDaemon
 }
 
 func NewManager(adbBin string, adbPort int, dataDir, scrcpyJar string, st *store.Store, hub *tunnel.Hub, onEvent func(string, any)) *Manager {
@@ -92,8 +93,10 @@ func NewManager(adbBin string, adbPort int, dataDir, scrcpyJar string, st *store
 		activeSessions:  map[string]*ActiveADBSession{},
 		connectedSerial: map[string]string{},
 		warmShells:      map[string]*warmShell{},
+		uiDaemons:       map[string]*uiDaemon{},
 	}
 	go m.warmShellWatchdog()
+	go m.uiDaemonWatchdog()
 	return m
 }
 
@@ -208,6 +211,7 @@ func (m *Manager) ReauthDevice(deviceID string) (bool, string, error) {
 	}
 	serial := sess.LoopbackAddr
 	m.CloseWarmShell(deviceID)
+	m.CloseUIDaemon(deviceID)
 	m.invalidateSerial(deviceID)
 	_, _ = m.runADB(4*time.Second, "", "disconnect")
 	_, _ = m.runADB(4*time.Second, "", "kill-server")
@@ -331,6 +335,7 @@ func (m *Manager) KickVisitor(fingerprint string) {
 
 func (m *Manager) KickDeviceADB(deviceID string) {
 	m.CloseWarmShell(deviceID)
+	m.CloseUIDaemon(deviceID)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for id, s := range m.activeSessions {

@@ -750,8 +750,8 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.MCPEnabled != nil {
 			st.MCPEnabled = *req.MCPEnabled
-			if st.MCPEnabled && st.MCPToken == "" {
-				st.MCPToken = store.RandomHex(16)
+			if !st.MCPEnabled {
+				s.ADB.CloseAllWarmWorkers()
 			}
 		}
 		if req.MCPAllowShell != nil {

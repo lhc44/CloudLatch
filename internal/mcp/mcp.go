@@ -184,6 +184,7 @@ func (m *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodDelete {
+		m.ADB.CloseAllWarmWorkers()
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -310,64 +311,72 @@ func (m *Server) toolDefinitions(allowShell bool) []map[string]any {
 		},
 		{
 			"name":        "phone_screenshot",
-			"description": "Capture the Android screen and return a compressed JPEG image (standard MCP image block) plus original screen resolution (width x height) for tap/swipe coordinates. If your MCP host omits image blocks (e.g. shows unsupported content omitted), call with include_base64=true to receive the JPEG data URI directly inside the text response.",
+			"description": "Capture the Android screen and return a compressed JPEG image (standard MCP image block) plus original screen resolution (width x height). For ultra-fast text-only automation without images, set ui_only=true to return the 50ms UI tree instead. If your MCP host omits image blocks, set include_base64=true.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"device_id":      map[string]any{"type": "string", "description": "Target device ID (optional if only one device is online)"},
 					"max_width":      map[string]any{"type": "integer", "description": "Max image width in pixels (default 720, range 320-1080)"},
 					"include_base64": map[string]any{"type": "boolean", "description": "Set true only if your client cannot read MCP image blocks; embeds base64 JPEG in text instead."},
+					"ui_only":        map[string]any{"type": "boolean", "description": "Set true for ultra-fast mode: skip image capture completely and return the live UI tree (~50ms warm)."},
 				},
 			},
 		},
 		{
 			"name":        "phone_ui_tree",
-			"description": "Dump the current Android UI hierarchy and return a compact list of visible/clickable elements with their text, content-desc, resource-id, and center (cx, cy) coordinates.",
+			"description": "Dump the current Android UI hierarchy (~50ms when warm) and return a compact JSON list of visible/clickable elements with text, desc, id, and center (cx, cy) coordinates.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"device_id": map[string]any{"type": "string", "description": "Target device ID (optional if only one device is online)"},
+					"limit":     map[string]any{"type": "integer", "description": "Max UI nodes to return (default 120, range 10-300)"},
 				},
 			},
 		},
 		{
 			"name":        "phone_tap",
-			"description": "Tap a screen coordinate (x, y) in the phone's native pixel resolution.",
+			"description": "Tap a screen coordinate (x, y) in the phone's native pixel resolution. Set return_ui_tree=true to immediately receive the updated UI tree in the same call (saves a full round-trip).",
 			"inputSchema": map[string]any{
 				"type":     "object",
 				"required": []string{"x", "y"},
 				"properties": map[string]any{
-					"device_id": map[string]any{"type": "string"},
-					"x":         map[string]any{"type": "integer"},
-					"y":         map[string]any{"type": "integer"},
+					"device_id":      map[string]any{"type": "string"},
+					"x":              map[string]any{"type": "integer"},
+					"y":              map[string]any{"type": "integer"},
+					"return_ui_tree": map[string]any{"type": "boolean", "description": "If true, wait wait_ms and append the updated UI tree JSON in the response."},
+					"wait_ms":        map[string]any{"type": "integer", "description": "Delay in ms before dumping UI tree when return_ui_tree=true (default 250, max 2000)."},
 				},
 			},
 		},
 		{
 			"name":        "phone_swipe",
-			"description": "Swipe from (x1, y1) to (x2, y2) in the phone's native pixel resolution.",
+			"description": "Swipe from (x1, y1) to (x2, y2) in the phone's native pixel resolution. Set return_ui_tree=true to immediately receive the updated UI tree in the same call.",
 			"inputSchema": map[string]any{
 				"type":     "object",
 				"required": []string{"x1", "y1", "x2", "y2"},
 				"properties": map[string]any{
-					"device_id":   map[string]any{"type": "string"},
-					"x1":          map[string]any{"type": "integer"},
-					"y1":          map[string]any{"type": "integer"},
-					"x2":          map[string]any{"type": "integer"},
-					"y2":          map[string]any{"type": "integer"},
-					"duration_ms": map[string]any{"type": "integer", "description": "Swipe duration in ms (default 300)"},
+					"device_id":      map[string]any{"type": "string"},
+					"x1":             map[string]any{"type": "integer"},
+					"y1":             map[string]any{"type": "integer"},
+					"x2":             map[string]any{"type": "integer"},
+					"y2":             map[string]any{"type": "integer"},
+					"duration_ms":    map[string]any{"type": "integer", "description": "Swipe duration in ms (default 300)"},
+					"return_ui_tree": map[string]any{"type": "boolean", "description": "If true, wait wait_ms and append the updated UI tree JSON in the response."},
+					"wait_ms":        map[string]any{"type": "integer", "description": "Delay in ms before dumping UI tree when return_ui_tree=true (default 250, max 2000)."},
 				},
 			},
 		},
 		{
 			"name":        "phone_key",
-			"description": "Send a hardware/navigation key to the phone: wake, sleep, back, home, recent, enter, vol_up, vol_down.",
+			"description": "Send a hardware/navigation key to the phone: wake, sleep, back, home, recent, enter, vol_up, vol_down. Set return_ui_tree=true to immediately receive the updated UI tree in the same call.",
 			"inputSchema": map[string]any{
 				"type":     "object",
 				"required": []string{"key"},
 				"properties": map[string]any{
-					"device_id": map[string]any{"type": "string"},
-					"key":       map[string]any{"type": "string", "enum": []string{"wake", "sleep", "back", "home", "recent", "enter", "vol_up", "vol_down"}},
+					"device_id":      map[string]any{"type": "string"},
+					"key":            map[string]any{"type": "string", "enum": []string{"wake", "sleep", "back", "home", "recent", "enter", "vol_up", "vol_down"}},
+					"return_ui_tree": map[string]any{"type": "boolean", "description": "If true, wait wait_ms and append the updated UI tree JSON in the response."},
+					"wait_ms":        map[string]any{"type": "integer", "description": "Delay in ms before dumping UI tree when return_ui_tree=true (default 250, max 2000)."},
 				},
 			},
 		},
@@ -526,6 +535,13 @@ func (m *Server) callTool(key *store.MCPKey, name string, args map[string]any) (
 		return textResult(string(b), false), devID, fmt.Sprintf("bat=%d%% screen=%v", st.BatteryLevel, st.ScreenOn), true
 
 	case "phone_screenshot":
+		if argBool(args, "ui_only") {
+			jsonOut, mode, err := m.fetchUITree(devID, 120)
+			if err != nil {
+				return textResult("获取 UI 树失败: "+err.Error(), true), devID, err.Error(), false
+			}
+			return textResult(jsonOut, false), devID, "ui_only(" + mode + ")", true
+		}
 		maxW := argInt(args, "max_width", 720)
 		if maxW < 320 {
 			maxW = 320
@@ -562,13 +578,18 @@ func (m *Server) callTool(key *store.MCPKey, name string, args map[string]any) (
 		}, devID, summary, true
 
 	case "phone_ui_tree":
-		xmlOut, err := m.ADB.ExecWarmShell(devID, 15*time.Second, "uiautomator dump --compressed /data/local/tmp/cl_ui.xml >/dev/null 2>&1 && cat /data/local/tmp/cl_ui.xml && rm -f /data/local/tmp/cl_ui.xml")
+		limit := argInt(args, "limit", 120)
+		if limit < 10 {
+			limit = 10
+		}
+		if limit > 300 {
+			limit = 300
+		}
+		jsonOut, mode, err := m.fetchUITree(devID, limit)
 		if err != nil {
 			return textResult("获取 UI 树失败: "+err.Error(), true), devID, err.Error(), false
 		}
-		nodes := parseCompactUITree(xmlOut, 120)
-		b, _ := json.MarshalIndent(nodes, "", "  ")
-		return textResult(string(b), false), devID, fmt.Sprintf("%d nodes", len(nodes)), true
+		return textResult(jsonOut, false), devID, mode, true
 
 	case "phone_tap":
 		x, y := argInt(args, "x", -1), argInt(args, "y", -1)
@@ -579,7 +600,7 @@ func (m *Server) callTool(key *store.MCPKey, name string, args map[string]any) (
 			return textResult(err.Error(), true), devID, err.Error(), false
 		}
 		s := fmt.Sprintf("tap(%d,%d)", x, y)
-		return textResult("OK: "+s, false), devID, s, true
+		return m.maybeAttachUITree(devID, args, "OK: "+s, s)
 
 	case "phone_swipe":
 		x1, y1 := argInt(args, "x1", -1), argInt(args, "y1", -1)
@@ -598,7 +619,7 @@ func (m *Server) callTool(key *store.MCPKey, name string, args map[string]any) (
 			return textResult(err.Error(), true), devID, err.Error(), false
 		}
 		s := fmt.Sprintf("swipe(%d,%d->%d,%d %dms)", x1, y1, x2, y2, dur)
-		return textResult("OK: "+s, false), devID, s, true
+		return m.maybeAttachUITree(devID, args, "OK: "+s, s)
 
 	case "phone_key":
 		key := strings.ToLower(argStr(args, "key"))
@@ -609,7 +630,7 @@ func (m *Server) callTool(key *store.MCPKey, name string, args map[string]any) (
 		if _, err := m.ADB.ExecWarmShell(devID, 10*time.Second, "input keyevent "+code); err != nil {
 			return textResult(err.Error(), true), devID, err.Error(), false
 		}
-		return textResult("OK: key "+key, false), devID, "key=" + key, true
+		return m.maybeAttachUITree(devID, args, "OK: key "+key, "key="+key)
 
 	case "phone_shell":
 		if !key.AllowShell {
@@ -638,6 +659,40 @@ func (m *Server) callTool(key *store.MCPKey, name string, args map[string]any) (
 	default:
 		return textResult("未知工具: "+name, true), devID, "unknown tool", false
 	}
+}
+
+func (m *Server) fetchUITree(devID string, limit int) (string, string, error) {
+	if fastJSON, err := m.ADB.DumpUITreeFast(devID, limit); err == nil && fastJSON != "" {
+		return fastJSON, "fast-daemon", nil
+	}
+	xmlOut, err := m.ADB.ExecWarmShell(devID, 15*time.Second, "uiautomator dump --compressed /data/local/tmp/cl_ui.xml >/dev/null 2>&1 && cat /data/local/tmp/cl_ui.xml && rm -f /data/local/tmp/cl_ui.xml")
+	if err != nil {
+		return "", "", err
+	}
+	nodes := parseCompactUITree(xmlOut, limit)
+	b, _ := json.Marshal(nodes)
+	return string(b), fmt.Sprintf("dump(%d)", len(nodes)), nil
+}
+
+func (m *Server) maybeAttachUITree(devID string, args map[string]any, okMsg, summary string) (map[string]any, string, string, bool) {
+	if !argBool(args, "return_ui_tree") {
+		return textResult(okMsg, false), devID, summary, true
+	}
+	waitMs := argInt(args, "wait_ms", 250)
+	if waitMs < 0 {
+		waitMs = 0
+	}
+	if waitMs > 2000 {
+		waitMs = 2000
+	}
+	if waitMs > 0 {
+		time.Sleep(time.Duration(waitMs) * time.Millisecond)
+	}
+	jsonOut, mode, err := m.fetchUITree(devID, 120)
+	if err != nil {
+		return textResult(okMsg+"\n(ui_tree fallback error: "+err.Error()+")", false), devID, summary + "+ui_err", true
+	}
+	return textResult(okMsg+"\n"+jsonOut, false), devID, summary + "+" + mode, true
 }
 
 func downscaleImage(src image.Image, maxW int) image.Image {
