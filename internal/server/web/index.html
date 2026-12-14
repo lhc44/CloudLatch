@@ -403,15 +403,17 @@
             <span>投屏码率</span>
             <span class="meta-line" id="bitrateHint">1.2 Mbps</span>
           </div>
-          <div style="display:flex;gap:8px;">
-            <select id="screenProfile" style="flex:1;">
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <select id="screenProfile" style="width:100%;">
               <option value="low">省流 0.6 Mbps (720p)</option>
               <option value="balanced" selected>均衡 1.2 Mbps (960p)</option>
               <option value="high">高清 2.4 Mbps (1280p)</option>
               <option value="custom">自定义超低码率</option>
             </select>
-            <input type="number" id="screenCustomKbps" class="hidden" min="10" max="600" value="200" style="width:76px;" placeholder="kbps" />
-            <button class="btn btn-sm btn-sky hidden" id="applyBitrateBtn">应用</button>
+            <div id="screenCustomRow" class="hidden" style="display:flex;gap:8px;align-items:center;">
+              <input type="number" id="screenCustomKbps" min="10" max="600" value="200" style="flex:1;min-width:0;" placeholder="10-600 kbps" />
+              <button class="btn btn-sm btn-sky" id="applyBitrateBtn">应用</button>
+            </div>
           </div>
         </div>
 
@@ -494,10 +496,16 @@
 
       <div class="sub-card">
         <div class="sub-title">
-          <span>实时音频播放器</span>
+          <span>实时收音监听</span>
           <span class="badge" id="micStateBadge">待机</span>
         </div>
-        <audio id="micAudio" controls autoplay style="width:100%;"></audio>
+        <audio id="micAudio" autoplay playsinline class="hidden"></audio>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <button class="btn btn-sm" id="micMuteBtn">静音</button>
+          <input type="range" id="micVolume" min="0" max="1" step="0.05" value="1" style="flex:1;min-width:120px;accent-color:var(--emerald);" title="监听音量" />
+          <span class="meta-line" id="micVolHint" style="min-width:36px;text-align:right;">100%</span>
+        </div>
+        <button class="btn btn-sm btn-primary hidden" id="micResumeBtn">点击开始收听</button>
       </div>
     </div>
   </section>
@@ -756,8 +764,7 @@ document.querySelectorAll('#opsTabs .pill-btn').forEach(btn => {
 function syncBitrateUI() {
   const v = $('screenProfile').value;
   const isCustom = v === 'custom';
-  $('screenCustomKbps').classList.toggle('hidden', !isCustom);
-  $('applyBitrateBtn').classList.toggle('hidden', !isCustom);
+  $('screenCustomRow').classList.toggle('hidden', !isCustom);
   const map = { low: '0.6 Mbps', balanced: '1.2 Mbps', high: '2.4 Mbps', custom: $('screenCustomKbps').value + ' kbps' };
   $('bitrateHint').textContent = map[v] || '';
 }
@@ -1265,6 +1272,7 @@ async function startMedia(kind, isRetry = false) {
     L.playing = true;
     L.retries = 0;
     if (kind === 'screen') $('screenResumeBtn').classList.add('hidden');
+    if (kind === 'mic') $('micResumeBtn').classList.add('hidden');
   };
   el.addEventListener('playing', onPlaying, { once: true });
 
@@ -1357,6 +1365,9 @@ async function startMedia(kind, isRetry = false) {
       if (L.id === myId && kind === 'screen') {
         $('screenResumeBtn').classList.remove('hidden');
         toast('浏览器拦截了自动播放，请点击「点击播放画面」');
+      } else if (L.id === myId && kind === 'mic') {
+        $('micResumeBtn').classList.remove('hidden');
+        toast('浏览器拦截了自动播放，请点击「点击开始收听」');
       }
     });
 
@@ -1425,6 +1436,7 @@ function stopMedia(kind, notifyServer = true, autoPausedMsg = '') {
     $('camOverlayTitle').textContent = autoPausedMsg || '摄像头未开启';
   } else {
     $('micSwitch').classList.remove('on');
+    $('micResumeBtn').classList.add('hidden');
     $('micStateBadge').className = 'badge';
     $('micStateBadge').textContent = autoPausedMsg ? '已休眠' : '待机';
   }
@@ -1446,6 +1458,30 @@ $('screenResumeBtn').addEventListener('click', async () => {
   } catch {
     toast('无法恢复播放，请重新开启投屏');
   }
+});
+
+$('micResumeBtn').addEventListener('click', async () => {
+  try {
+    await $('micAudio').play();
+    $('micResumeBtn').classList.add('hidden');
+  } catch {
+    toast('无法恢复收音，请重新开启麦克风');
+  }
+});
+$('micMuteBtn').addEventListener('click', () => {
+  const a = $('micAudio');
+  a.muted = !a.muted;
+  $('micMuteBtn').textContent = a.muted ? '取消静音' : '静音';
+});
+$('micVolume').addEventListener('input', () => {
+  const v = parseFloat($('micVolume').value);
+  const a = $('micAudio');
+  a.volume = v;
+  if (v > 0 && a.muted) {
+    a.muted = false;
+    $('micMuteBtn').textContent = '静音';
+  }
+  $('micVolHint').textContent = Math.round(v * 100) + '%';
 });
 
 $('screenSwitch').addEventListener('click', () => leases.screen.active ? stopMedia('screen') : startMedia('screen'));
