@@ -180,6 +180,9 @@ func runOnce(wsURL, deviceID, token, targetAddr, model, androidVer string, isLAN
 	hdr := http.Header{
 		"User-Agent": []string{"CloudLatch-Agent/" + agentVersion},
 	}
+	if isLAN {
+		hdr.Set("X-CloudLatch-Route", "lan")
+	}
 	ws, _, err := dialer.Dial(wsURL, hdr)
 	if err != nil {
 		return false, fmt.Errorf("dial %s: %w", wsURL, err)
