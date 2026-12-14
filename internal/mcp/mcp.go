@@ -310,12 +310,13 @@ func (m *Server) toolDefinitions(allowShell bool) []map[string]any {
 		},
 		{
 			"name":        "phone_screenshot",
-			"description": "Capture the Android screen and return a compressed JPEG image plus original screen resolution (width x height) for tap/swipe coordinates.",
+			"description": "Capture the Android screen and return a compressed JPEG image (standard MCP image block) plus original screen resolution (width x height) for tap/swipe coordinates. If your MCP host omits image blocks (e.g. shows unsupported content omitted), call with include_base64=true to receive the JPEG data URI directly inside the text response.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"device_id": map[string]any{"type": "string", "description": "Target device ID (optional if only one device is online)"},
-					"max_width": map[string]any{"type": "integer", "description": "Max image width in pixels (default 720, range 320-1080)"},
+					"device_id":      map[string]any{"type": "string", "description": "Target device ID (optional if only one device is online)"},
+					"max_width":      map[string]any{"type": "integer", "description": "Max image width in pixels (default 720, range 320-1080)"},
+					"include_base64": map[string]any{"type": "boolean", "description": "Set true only if your client cannot read MCP image blocks; embeds base64 JPEG in text instead."},
 				},
 			},
 		},
@@ -396,6 +397,19 @@ func argStr(args map[string]any, key string) string {
 		return strings.TrimSpace(v)
 	}
 	return ""
+}
+
+func argBool(args map[string]any, key string) bool {
+	if args == nil {
+		return false
+	}
+	switch v := args[key].(type) {
+	case bool:
+		return v
+	case string:
+		return strings.EqualFold(strings.TrimSpace(v), "true") || strings.TrimSpace(v) == "1"
+	}
+	return false
 }
 
 func argInt(args map[string]any, key string, def int) int {
@@ -536,9 +550,13 @@ func (m *Server) callTool(key *store.MCPKey, name string, args map[string]any) (
 		}
 		b64 := base64.StdEncoding.EncodeToString(jpg.Bytes())
 		summary := fmt.Sprintf("%dx%d -> %dKB JPEG", origW, origH, jpg.Len()/1024)
+		header := fmt.Sprintf("Native screen resolution: %dx%d (use these coordinates for phone_tap/phone_swipe). Compressed size: %d KB.", origW, origH, jpg.Len()/1024)
+		if argBool(args, "include_base64") {
+			return textResult(header+"\ndata:image/jpeg;base64,"+b64, false), devID, summary + " (text-b64)", true
+		}
 		return map[string]any{
 			"content": []map[string]any{
-				{"type": "text", "text": fmt.Sprintf("Native screen resolution: %dx%d (use these coordinates for phone_tap/phone_swipe). Compressed size: %d KB.", origW, origH, jpg.Len()/1024)},
+				{"type": "text", "text": header},
 				{"type": "image", "data": b64, "mimeType": "image/jpeg"},
 			},
 		}, devID, summary, true
