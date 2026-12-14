@@ -66,6 +66,7 @@ type Manager struct {
 	mu              sync.Mutex
 	activeSessions  map[string]*ActiveADBSession
 	connectedSerial map[string]string
+	warmShells      map[string]*warmShell
 }
 
 func NewManager(adbBin string, adbPort int, dataDir, scrcpyJar string, st *store.Store, hub *tunnel.Hub, onEvent func(string, any)) *Manager {
@@ -80,17 +81,20 @@ func NewManager(adbBin string, adbPort int, dataDir, scrcpyJar string, st *store
 		adbPort = 15037
 	}
 	keyPath := filepath.Join(dataDir, "adbkey")
-	return &Manager{
-		ADBBin:         adbBin,
-		ADBPort:        adbPort,
-		KeyPath:        keyPath,
-		ScrcpyJar:      scrcpyJar,
-		Store:          st,
-		Hub:            hub,
-		OnEvent:        onEvent,
+	m := &Manager{
+		ADBBin:          adbBin,
+		ADBPort:         adbPort,
+		KeyPath:         keyPath,
+		ScrcpyJar:       scrcpyJar,
+		Store:           st,
+		Hub:             hub,
+		OnEvent:         onEvent,
 		activeSessions:  map[string]*ActiveADBSession{},
 		connectedSerial: map[string]string{},
+		warmShells:      map[string]*warmShell{},
 	}
+	go m.warmShellWatchdog()
+	return m
 }
 
 func (m *Manager) ADBAvailable() bool {
@@ -203,6 +207,7 @@ func (m *Manager) ReauthDevice(deviceID string) (bool, string, error) {
 		return false, "", err
 	}
 	serial := sess.LoopbackAddr
+	m.CloseWarmShell(deviceID)
 	m.invalidateSerial(deviceID)
 	_, _ = m.runADB(4*time.Second, "", "disconnect")
 	_, _ = m.runADB(4*time.Second, "", "kill-server")
@@ -325,6 +330,7 @@ func (m *Manager) KickVisitor(fingerprint string) {
 }
 
 func (m *Manager) KickDeviceADB(deviceID string) {
+	m.CloseWarmShell(deviceID)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for id, s := range m.activeSessions {

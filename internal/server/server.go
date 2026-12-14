@@ -386,6 +386,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		"active_adb_sessions": activeSessions,
 		"mcp_keys":            s.Store.ListMCPKeys(),
 		"mcp_logs":            s.MCP.ListLogs(),
+		"warm_shells":         s.ADB.ListWarmShells(),
 		"settings": map[string]any{
 			"adb_idle_timeout_sec": cfg.ADBIdleTimeoutSec,
 			"web_bg_cutoff_sec":    cfg.WebBgCutoffSec,

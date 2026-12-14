@@ -562,7 +562,7 @@ func (m *Server) callTool(key *store.MCPKey, name string, args map[string]any) (
 		}, devID, summary, true
 
 	case "phone_ui_tree":
-		xmlOut, err := m.ADB.ExecShell(devID, 15*time.Second, "uiautomator dump --compressed /data/local/tmp/cl_ui.xml >/dev/null 2>&1 && cat /data/local/tmp/cl_ui.xml && rm -f /data/local/tmp/cl_ui.xml")
+		xmlOut, err := m.ADB.ExecWarmShell(devID, 15*time.Second, "uiautomator dump --compressed /data/local/tmp/cl_ui.xml >/dev/null 2>&1 && cat /data/local/tmp/cl_ui.xml && rm -f /data/local/tmp/cl_ui.xml")
 		if err != nil {
 			return textResult("获取 UI 树失败: "+err.Error(), true), devID, err.Error(), false
 		}
@@ -575,7 +575,7 @@ func (m *Server) callTool(key *store.MCPKey, name string, args map[string]any) (
 		if x < 0 || y < 0 {
 			return textResult("无效坐标 x/y", true), devID, "invalid coords", false
 		}
-		if _, err := m.ADB.ExecShell(devID, 10*time.Second, fmt.Sprintf("input tap %d %d", x, y)); err != nil {
+		if _, err := m.ADB.ExecWarmShell(devID, 10*time.Second, fmt.Sprintf("input tap %d %d", x, y)); err != nil {
 			return textResult(err.Error(), true), devID, err.Error(), false
 		}
 		s := fmt.Sprintf("tap(%d,%d)", x, y)
@@ -594,7 +594,7 @@ func (m *Server) callTool(key *store.MCPKey, name string, args map[string]any) (
 		if x1 < 0 || y1 < 0 || x2 < 0 || y2 < 0 {
 			return textResult("无效滑动坐标", true), devID, "invalid coords", false
 		}
-		if _, err := m.ADB.ExecShell(devID, 10*time.Second, fmt.Sprintf("input swipe %d %d %d %d %d", x1, y1, x2, y2, dur)); err != nil {
+		if _, err := m.ADB.ExecWarmShell(devID, 10*time.Second, fmt.Sprintf("input swipe %d %d %d %d %d", x1, y1, x2, y2, dur)); err != nil {
 			return textResult(err.Error(), true), devID, err.Error(), false
 		}
 		s := fmt.Sprintf("swipe(%d,%d->%d,%d %dms)", x1, y1, x2, y2, dur)
@@ -606,7 +606,7 @@ func (m *Server) callTool(key *store.MCPKey, name string, args map[string]any) (
 		if !ok {
 			return textResult("不支持的按键: "+key, true), devID, "bad key", false
 		}
-		if _, err := m.ADB.ExecShell(devID, 10*time.Second, "input keyevent "+code); err != nil {
+		if _, err := m.ADB.ExecWarmShell(devID, 10*time.Second, "input keyevent "+code); err != nil {
 			return textResult(err.Error(), true), devID, err.Error(), false
 		}
 		return textResult("OK: key "+key, false), devID, "key=" + key, true
@@ -619,7 +619,7 @@ func (m *Server) callTool(key *store.MCPKey, name string, args map[string]any) (
 		if cmdStr == "" {
 			return textResult("command 不能为空", true), devID, "empty cmd", false
 		}
-		out, err := m.ADB.ExecShell(devID, 15*time.Second, cmdStr)
+		out, err := m.ADB.ExecWarmShell(devID, 15*time.Second, cmdStr)
 		if len(out) > MaxShellBytes {
 			out = out[:MaxShellBytes] + "\n...[truncated]"
 		}

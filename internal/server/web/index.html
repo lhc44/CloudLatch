@@ -578,6 +578,7 @@
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <strong>远程 MCP 伺服器总开关（Streamable HTTP）</strong>
             <span class="badge" id="mcpStateBadge">已关闭</span>
+            <span class="badge" id="warmShellBadge">热通道休眠 (0 占用)</span>
           </div>
           <div class="switch" id="mcpEnabledSwitch" role="switch" aria-checked="false"></div>
         </div>
@@ -681,7 +682,7 @@
 
 <script>
 const $ = id => document.getElementById(id);
-let state = { devices: [], visitors: [], active_adb_sessions: [], mcp_keys: [], mcp_logs: [], settings: {}, capabilities: {}, downloads: [] };
+let state = { devices: [], visitors: [], active_adb_sessions: [], mcp_keys: [], mcp_logs: [], warm_shells: [], settings: {}, capabilities: {}, downloads: [] };
 const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 let currentDeviceId = lsGet('cl_device') || '';
@@ -960,9 +961,18 @@ function renderAll() {
   // Render MCP master switch, multi-key list & rolling logs
   const mcpOn = !!cfg.mcp_enabled;
   const mkeys = state.mcp_keys || [];
+  const warms = state.warm_shells || [];
   $('mcpEnabledSwitch').classList.toggle('on', mcpOn);
   $('mcpStateBadge').className = mcpOn ? 'badge online' : 'badge';
   $('mcpStateBadge').textContent = mcpOn ? `已开启 (${mkeys.length} 个地址)` : '已关闭';
+  if (warms.length) {
+    const info = warms.map(w => `${w.device_id} 剩 ${Math.floor(w.remaining_sec / 60)}m${w.remaining_sec % 60}s`).join(', ');
+    $('warmShellBadge').className = 'badge sky';
+    $('warmShellBadge').textContent = `热通道保活中 (${info})`;
+  } else {
+    $('warmShellBadge').className = 'badge';
+    $('warmShellBadge').textContent = '热通道休眠 (0 占用)';
+  }
 
   // Render create-form device selector (preserve checked state across refreshes)
   const prevChecked = new Set(Array.from(document.querySelectorAll('#newMcpDevices input[type="checkbox"]:checked')).map(i => i.value));
