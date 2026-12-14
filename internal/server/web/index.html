@@ -235,6 +235,27 @@
     max-width: 100%; max-height: 75vh; display: block; object-fit: contain;
     background: #000;
   }
+  .video-shell.is-fullscreen {
+    position: fixed; inset: 0; z-index: 90; width: 100vw; height: 100dvh;
+    max-height: 100dvh; min-height: 100dvh; border-radius: 0; border: none;
+    background: #000;
+  }
+  .video-shell.is-fullscreen video {
+    width: 100%; height: 100%; max-width: 100vw; max-height: 100dvh;
+  }
+  .fs-exit-btn {
+    position: absolute; top: max(12px, env(safe-area-inset-top)); right: 12px; z-index: 95;
+    display: none; background: rgba(10, 14, 23, 0.78); color: #fff;
+    border: 1px solid rgba(255, 255, 255, 0.28); backdrop-filter: blur(12px);
+  }
+  .video-shell.is-fullscreen .fs-exit-btn { display: inline-flex; }
+  .resume-pill {
+    position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 15;
+  }
+  .touch-feedback {
+    min-height: 18px; font-size: 12px; color: var(--sky); font-family: var(--mono);
+    text-align: center; transition: opacity .2s;
+  }
   .video-overlay {
     position: absolute; inset: 0; display: flex; flex-direction: column;
     align-items: center; justify-content: center; gap: 12px; padding: 20px; text-align: center;
@@ -354,6 +375,8 @@
 
       <div class="video-shell" id="screenShell">
         <video id="screenVideo" autoplay playsinline muted></video>
+        <button class="btn btn-sm fs-exit-btn" id="exitFullscreenBtn">退出全屏</button>
+        <button class="btn btn-primary resume-pill hidden" id="screenResumeBtn">点击播放画面</button>
         <div class="video-overlay" id="screenOverlay">
           <div style="font-size:15px;font-weight:600;" id="screenOverlayTitle">实时投屏未开启</div>
           <div style="font-size:13px;color:rgba(230,237,255,0.74);max-width:340px;" id="screenOverlaySub">
@@ -362,6 +385,8 @@
           <button class="btn btn-primary" id="screenStartBtn">开启实时投屏</button>
         </div>
       </div>
+
+      <div class="touch-feedback hidden" id="touchFeedback"></div>
 
       <div class="key-grid">
         <button class="btn" onclick="sendKey('wake')">唤醒</button>
@@ -385,7 +410,8 @@
               <option value="high">高清 2.4 Mbps (1280p)</option>
               <option value="custom">自定义超低码率</option>
             </select>
-            <input type="number" id="screenCustomKbps" class="hidden" min="10" max="600" value="200" style="width:86px;" placeholder="kbps" />
+            <input type="number" id="screenCustomKbps" class="hidden" min="10" max="600" value="200" style="width:76px;" placeholder="kbps" />
+            <button class="btn btn-sm btn-sky hidden" id="applyBitrateBtn">应用</button>
           </div>
         </div>
 
@@ -603,9 +629,9 @@ let camRotation = 0, camMirror = false;
 let micAllowBg = false;
 
 const leases = {
-  screen: { id: null, ctrl: null, ms: null, sb: null, queue: [], active: false, ready: false, autoPaused: false },
-  camera: { id: null, ctrl: null, ms: null, sb: null, queue: [], active: false, ready: false, autoPaused: false },
-  mic:    { id: null, ctrl: null, ms: null, sb: null, queue: [], active: false, ready: false, autoPaused: false },
+  screen: { id: null, ctrl: null, ms: null, sb: null, url: null, deadline: null, pendingStop: null, retries: 0, touchPending: false, queue: [], active: false, ready: false, playing: false, autoPaused: false },
+  camera: { id: null, ctrl: null, ms: null, sb: null, url: null, deadline: null, pendingStop: null, retries: 0, touchPending: false, queue: [], active: false, ready: false, playing: false, autoPaused: false },
+  mic:    { id: null, ctrl: null, ms: null, sb: null, url: null, deadline: null, pendingStop: null, retries: 0, touchPending: false, queue: [], active: false, ready: false, playing: false, autoPaused: false },
 };
 
 function escHtml(s) {
@@ -726,15 +752,56 @@ document.querySelectorAll('#opsTabs .pill-btn').forEach(btn => {
   });
 });
 
-// Bitrate selector
-$('screenProfile').addEventListener('change', () => {
+// Bitrate selector (remembered in localStorage + hot-switch while streaming)
+function syncBitrateUI() {
   const v = $('screenProfile').value;
-  $('screenCustomKbps').classList.toggle('hidden', v !== 'custom');
+  const isCustom = v === 'custom';
+  $('screenCustomKbps').classList.toggle('hidden', !isCustom);
+  $('applyBitrateBtn').classList.toggle('hidden', !isCustom);
   const map = { low: '0.6 Mbps', balanced: '1.2 Mbps', high: '2.4 Mbps', custom: $('screenCustomKbps').value + ' kbps' };
   $('bitrateHint').textContent = map[v] || '';
+}
+(() => {
+  const savedProf = lsGet('cl_screen_profile');
+  if (savedProf && ['low', 'balanced', 'high', 'custom'].includes(savedProf)) {
+    $('screenProfile').value = savedProf;
+  }
+  const savedKbps = parseInt(lsGet('cl_screen_kbps') || '', 10);
+  if (Number.isInteger(savedKbps) && savedKbps >= 10 && savedKbps <= 600) {
+    $('screenCustomKbps').value = String(savedKbps);
+  }
+  syncBitrateUI();
+})();
+$('screenProfile').addEventListener('change', () => {
+  const v = $('screenProfile').value;
+  lsSet('cl_screen_profile', v);
+  syncBitrateUI();
+  if (v === 'custom') { $('screenCustomKbps').focus(); return; }
+  if (leases.screen.active && !document.hidden) {
+    leases.screen.retries = 0;
+    toast('正在切换实时码率…');
+    startMedia('screen');
+  }
 });
 $('screenCustomKbps').addEventListener('input', () => {
   $('bitrateHint').textContent = $('screenCustomKbps').value + ' kbps';
+});
+$('applyBitrateBtn').addEventListener('click', () => {
+  const kbps = parseInt($('screenCustomKbps').value, 10);
+  if (!Number.isInteger(kbps) || kbps < 10 || kbps > 600) {
+    toast('自定义码率须在 10 到 600 kbps 之间');
+    return;
+  }
+  lsSet('cl_screen_profile', 'custom');
+  lsSet('cl_screen_kbps', String(kbps));
+  syncBitrateUI();
+  if (leases.screen.active && !document.hidden) {
+    leases.screen.retries = 0;
+    toast(`正在切换至 ${kbps} kbps…`);
+    startMedia('screen');
+  } else {
+    toast(`已保存自定义码率 ${kbps} kbps`);
+  }
 });
 
 // Auth check
@@ -1086,24 +1153,53 @@ $('savePolicyBtn').addEventListener('click', async () => {
   } catch (e) { toast(e.message); }
 });
 
+// Parse exact H.264 avcC profile/level from fMP4 init segment (DroidLatch)
+function avcMime(bytes) {
+  for (let i = 4; i + 8 < bytes.length; i++) {
+    if (bytes[i] === 97 && bytes[i + 1] === 118 && bytes[i + 2] === 99 &&
+        bytes[i + 3] === 67 && bytes[i + 4] === 1) {
+      const profile = Array.from(bytes.subarray(i + 5, i + 8), n => n.toString(16).padStart(2, '0')).join('');
+      return `video/mp4; codecs="avc1.${profile}"`;
+    }
+  }
+  return null;
+}
+
+let touchFbTimer = null;
+function showTouchFeedback(msg, autoClear = false) {
+  const el = $('touchFeedback');
+  if (!el) return;
+  clearTimeout(touchFbTimer);
+  if (!msg) { el.classList.add('hidden'); el.textContent = ''; return; }
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  if (autoClear) touchFbTimer = setTimeout(() => { el.classList.add('hidden'); }, 1500);
+}
+
 // MSE fMP4 Stream Engine (Screen / Camera / Mic)
-async function startMedia(kind) {
+async function startMedia(kind, isRetry = false) {
   if (!currentDeviceId) { toast('请先选择在线设备'); return; }
-  stopMedia(kind, false);
   const L = leases[kind];
-  L.id = `${kind}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,6)}`;
+  if (!isRetry) L.retries = 0;
+  stopMedia(kind, true);
+  if (L.pendingStop) {
+    await Promise.race([L.pendingStop, new Promise(r => setTimeout(r, 650))]);
+  }
+  const myId = `${kind}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,6)}`;
+  L.id = myId;
   L.active = true;
   L.ready = false;
+  L.playing = false;
   L.autoPaused = false;
   L.queue = [];
   L.ctrl = new AbortController();
 
   const el = kind === 'screen' ? $('screenVideo') : kind === 'camera' ? $('camVideo') : $('micAudio');
-  const mime = kind === 'mic' ? 'audio/mp4; codecs="mp4a.40.2"' : 'video/mp4; codecs="avc1.42E01E"';
 
   if (kind === 'screen') {
     $('screenSwitch').classList.add('on');
     $('screenOverlay').classList.add('hidden');
+    $('screenResumeBtn').classList.add('hidden');
   } else if (kind === 'camera') {
     $('camSwitch').classList.add('on');
     $('camOverlay').classList.add('hidden');
@@ -1113,7 +1209,7 @@ async function startMedia(kind) {
     $('micStateBadge').textContent = '收音中';
   }
 
-  let qs = `?lease_id=${encodeURIComponent(L.id)}`;
+  let qs = `?lease_id=${encodeURIComponent(myId)}`;
   if (kind === 'screen') {
     const p = $('screenProfile').value;
     qs += `&profile=${p}`;
@@ -1137,83 +1233,162 @@ async function startMedia(kind) {
   }
   const ms = new MS();
   L.ms = ms;
-  el.src = URL.createObjectURL(ms);
+  const objUrl = URL.createObjectURL(ms);
+  L.url = objUrl;
+  el.src = objUrl;
 
-  ms.addEventListener('sourceopen', async () => {
-    try {
-      const sb = ms.addSourceBuffer(mime);
-      sb.mode = 'sequence';
-      L.sb = sb;
-      const chaseLive = () => {
-        if (!L.active || kind === 'mic' || el.buffered.length === 0) return;
-        const end = el.buffered.end(el.buffered.length - 1);
-        const lag = end - el.currentTime;
-        if (lag > 0.40) {
-          el.currentTime = Math.max(0, end - 0.04);
-          el.playbackRate = 1.0;
-        } else if (lag > 0.16) {
-          el.playbackRate = 1.15;
-        } else if (el.playbackRate !== 1.0) {
-          el.playbackRate = 1.0;
-        }
-      };
-      const pump = () => {
-        if (!L.active || sb.updating) return;
-        if (el.buffered.length > 0) {
-          const start = el.buffered.start(0);
-          const safeEnd = el.currentTime - 8;
-          if (safeEnd > start + 4) {
-            try { sb.remove(start, safeEnd); return; } catch {}
-          }
-        }
-        if (L.queue.length === 0) return;
-        try {
-          // Coalesce queued chunks into one append to minimize MSE overhead
-          let chunk;
-          if (L.queue.length === 1) {
-            chunk = L.queue.shift();
-          } else {
-            let total = 0;
-            for (const c of L.queue) total += c.length;
-            chunk = new Uint8Array(total);
-            let off = 0;
-            while (L.queue.length) {
-              const c = L.queue.shift();
-              chunk.set(c, off);
-              off += c.length;
-            }
-          }
-          sb.appendBuffer(chunk);
-        } catch (err) { console.warn('appendBuffer', err); }
-      };
-      sb.addEventListener('updateend', () => { chaseLive(); pump(); });
-
-      const res = await fetch(`/stream/${encodeURIComponent(currentDeviceId)}/${kind}${qs}`, { signal: L.ctrl.signal });
-      if (!res.ok) {
-        const rawErr = (await res.text().catch(() => '')).trim();
-        const cleanErr = (!rawErr || rawErr.startsWith('<')) ? `HTTP ${res.status}` : rawErr.slice(0, 180);
-        throw new Error(cleanErr);
-      }
-      L.ready = true;
-      el.play().catch(() => {});
-
-      const reader = res.body.getReader();
-      while (L.active) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value && value.length) {
-          L.queue.push(value);
-          pump();
-        }
-      }
-    } catch (err) {
-      if (L.active && err.name !== 'AbortError') {
-        toast(`${kind} 连接中断: ${err.message}`);
-      }
-    } finally {
-      if (L.active) stopMedia(kind, false);
-    }
+  const sourceOpened = new Promise((resolve, reject) => {
+    const onOpen = () => { cleanup(); resolve(); };
+    const onAbort = () => { cleanup(); reject(new DOMException('Aborted', 'AbortError')); };
+    const cleanup = () => {
+      ms.removeEventListener('sourceopen', onOpen);
+      L.ctrl?.signal.removeEventListener('abort', onAbort);
+    };
+    if (ms.readyState === 'open') { resolve(); return; }
+    ms.addEventListener('sourceopen', onOpen, { once: true });
+    L.ctrl.signal.addEventListener('abort', onAbort, { once: true });
   });
+  sourceOpened.catch(() => {});
+
+  // Startup first-frame deadline (30s)
+  L.deadline = setTimeout(() => {
+    if (L.id === myId && !L.playing) {
+      toast(`${kind} 启动超时，请重试`);
+      stopMedia(kind, true);
+    }
+  }, 30000);
+
+  const onPlaying = () => {
+    if (L.id !== myId) return;
+    clearTimeout(L.deadline);
+    L.deadline = null;
+    L.playing = true;
+    L.retries = 0;
+    if (kind === 'screen') $('screenResumeBtn').classList.add('hidden');
+  };
+  el.addEventListener('playing', onPlaying, { once: true });
+
+  try {
+    const res = await fetch(`/stream/${encodeURIComponent(currentDeviceId)}/${kind}${qs}`, { signal: L.ctrl.signal, cache: 'no-store' });
+    if (!res.ok) {
+      const rawErr = (await res.text().catch(() => '')).trim();
+      const cleanErr = (!rawErr || rawErr.startsWith('<')) ? `HTTP ${res.status}` : rawErr.slice(0, 180);
+      throw new Error(cleanErr);
+    }
+    if (L.id !== myId) return;
+    L.ready = true;
+
+    const reader = res.body.getReader();
+    let initChunk = new Uint8Array();
+    let mime = kind === 'mic' ? 'audio/mp4; codecs="mp4a.40.2"' : null;
+
+    if (kind !== 'mic') {
+      while (!mime) {
+        const { done, value } = await reader.read();
+        if (done || initChunk.length + (value?.length || 0) > 1048576) {
+          throw new Error('未收到有效 H.264 视频头');
+        }
+        const merged = new Uint8Array(initChunk.length + value.length);
+        merged.set(initChunk);
+        merged.set(value, initChunk.length);
+        initChunk = merged;
+        mime = avcMime(initChunk);
+      }
+      if (!MS.isTypeSupported(mime)) {
+        mime = 'video/mp4; codecs="avc1.42E01E"';
+      }
+    }
+
+    await sourceOpened;
+    if (L.id !== myId) return;
+
+    const sb = ms.addSourceBuffer(mime);
+    sb.mode = 'sequence';
+    L.sb = sb;
+
+    const chaseLive = () => {
+      if (L.id !== myId || kind === 'mic' || el.buffered.length === 0) return;
+      const end = el.buffered.end(el.buffered.length - 1);
+      const lag = end - el.currentTime;
+      if (lag > 0.40) {
+        el.currentTime = Math.max(0, end - 0.04);
+        el.playbackRate = 1.0;
+      } else if (lag > 0.16) {
+        el.playbackRate = 1.15;
+      } else if (el.playbackRate !== 1.0) {
+        el.playbackRate = 1.0;
+      }
+    };
+    const pump = () => {
+      if (L.id !== myId || sb.updating) return;
+      if (el.buffered.length > 0) {
+        const start = el.buffered.start(0);
+        const safeEnd = el.currentTime - 8;
+        if (safeEnd > start + 4) {
+          try { sb.remove(start, safeEnd); return; } catch {}
+        }
+      }
+      if (L.queue.length === 0) return;
+      try {
+        let chunk;
+        if (L.queue.length === 1) {
+          chunk = L.queue.shift();
+        } else {
+          let total = 0;
+          for (const c of L.queue) total += c.length;
+          chunk = new Uint8Array(total);
+          let off = 0;
+          while (L.queue.length) {
+            const c = L.queue.shift();
+            chunk.set(c, off);
+            off += c.length;
+          }
+        }
+        sb.appendBuffer(chunk);
+      } catch (err) { console.warn('appendBuffer', err); }
+    };
+    sb.addEventListener('updateend', () => { chaseLive(); pump(); });
+
+    if (initChunk.length > 0) {
+      L.queue.push(initChunk);
+      pump();
+    }
+    el.play().catch(() => {
+      if (L.id === myId && kind === 'screen') {
+        $('screenResumeBtn').classList.remove('hidden');
+        toast('浏览器拦截了自动播放，请点击「点击播放画面」');
+      }
+    });
+
+    while (L.id === myId && L.active) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.length) {
+        L.queue.push(value);
+        pump();
+      }
+    }
+    // Unexpected stream EOF while actively playing in foreground -> auto-reconnect once
+    if (L.id === myId && L.active && L.playing && !document.hidden && L.retries < 1) {
+      L.retries += 1;
+      toast(`${kind} 连接意外中断，正在自动重连…`);
+      startMedia(kind, true);
+      return;
+    }
+  } catch (err) {
+    if (L.id === myId && L.active && err.name !== 'AbortError') {
+      if (L.playing && !document.hidden && L.retries < 1) {
+        L.retries += 1;
+        toast(`${kind} 中断 (${err.message})，正在自动重连…`);
+        startMedia(kind, true);
+        return;
+      }
+      toast(`${kind} 连接中断: ${err.message}`);
+    }
+  } finally {
+    el.removeEventListener('playing', onPlaying);
+    if (L.id === myId && L.active) stopMedia(kind, false);
+  }
 }
 
 function stopMedia(kind, notifyServer = true, autoPausedMsg = '') {
@@ -1221,15 +1396,20 @@ function stopMedia(kind, notifyServer = true, autoPausedMsg = '') {
   const oldId = L.id;
   L.active = false;
   L.ready = false;
+  L.playing = false;
   L.id = null;
   L.queue = [];
+  if (L.deadline) { clearTimeout(L.deadline); L.deadline = null; }
   if (L.ctrl) { try { L.ctrl.abort(); } catch {} L.ctrl = null; }
   const el = kind === 'screen' ? $('screenVideo') : kind === 'camera' ? $('camVideo') : $('micAudio');
-  try { el.pause(); el.removeAttribute('src'); el.load(); } catch {}
+  try { el.pause(); el.removeAttribute('src'); el.load(); el.playbackRate = 1.0; } catch {}
+  if (L.url) { try { URL.revokeObjectURL(L.url); } catch {} L.url = null; }
 
   if (kind === 'screen') {
     $('screenSwitch').classList.remove('on');
     $('screenOverlay').classList.remove('hidden');
+    $('screenResumeBtn').classList.add('hidden');
+    showTouchFeedback('');
     if (autoPausedMsg) {
       L.autoPaused = true;
       $('screenOverlayTitle').textContent = '已自动休眠断流（防风控）';
@@ -1250,7 +1430,7 @@ function stopMedia(kind, notifyServer = true, autoPausedMsg = '') {
   }
 
   if (notifyServer && oldId) {
-    fetch('/api/lease/stop', {
+    L.pendingStop = fetch('/api/lease/stop', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ lease_id: oldId }),
@@ -1258,6 +1438,15 @@ function stopMedia(kind, notifyServer = true, autoPausedMsg = '') {
     }).catch(() => {});
   }
 }
+
+$('screenResumeBtn').addEventListener('click', async () => {
+  try {
+    await $('screenVideo').play();
+    $('screenResumeBtn').classList.add('hidden');
+  } catch {
+    toast('无法恢复播放，请重新开启投屏');
+  }
+});
 
 $('screenSwitch').addEventListener('click', () => leases.screen.active ? stopMedia('screen') : startMedia('screen'));
 $('screenStartBtn').addEventListener('click', () => startMedia('screen'));
@@ -1282,10 +1471,38 @@ function applyCamTransform() {
   $('camVideo').style.transform = `rotate(${camRotation}deg) scaleX(${camMirror ? -1 : 1})`;
 }
 
-$('fullscreenBtn').addEventListener('click', () => {
+function syncFullscreen(active) {
+  $('screenShell').classList.toggle('is-fullscreen', active);
+  $('fullscreenBtn').textContent = active ? '退出全屏' : '全屏';
+}
+function enterFullscreen() {
   const el = $('screenShell');
-  if (document.fullscreenElement) document.exitFullscreen();
-  else el.requestFullscreen?.();
+  syncFullscreen(true);
+  const req = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (typeof req === 'function') {
+    try { Promise.resolve(req.call(el)).catch(() => {}); } catch {}
+  }
+}
+function exitFullscreen() {
+  syncFullscreen(false);
+  const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+  if (fsEl) {
+    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+    if (typeof exit === 'function') {
+      try { Promise.resolve(exit.call(document)).catch(() => {}); } catch {}
+    }
+  }
+}
+$('fullscreenBtn').addEventListener('click', () => {
+  if ($('screenShell').classList.contains('is-fullscreen')) exitFullscreen();
+  else enterFullscreen();
+});
+$('exitFullscreenBtn').addEventListener('click', exitFullscreen);
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement && $('screenShell').classList.contains('is-fullscreen')) syncFullscreen(false);
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && $('screenShell').classList.contains('is-fullscreen')) exitFullscreen();
 });
 
 // Page Visibility + Heartbeat loop (keeps foreground running, cuts off background after N seconds)
@@ -1315,47 +1532,67 @@ window.addEventListener('pagehide', () => {
   }
 });
 
-// Touch & Swipe on screenVideo
+// Touch & Swipe on screenVideo (letterbox-aware mapping + concurrency guard + 5s timeout)
 let dragStart = null;
-function videoPoint(ev) {
+function videoPoint(ev, clamp = false) {
   const v = $('screenVideo');
-  const rect = v.getBoundingClientRect();
-  if (!rect.width || !rect.height || !v.videoWidth || !v.videoHeight) return null;
-  const rx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
-  const ry = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
-  return {
-    x: Math.min(v.videoWidth - 1, Math.round(rx * v.videoWidth)),
-    y: Math.min(v.videoHeight - 1, Math.round(ry * v.videoHeight)),
-    w: v.videoWidth, h: v.videoHeight, t: Date.now(),
-  };
+  const r = v.getBoundingClientRect();
+  const w = v.videoWidth, h = v.videoHeight;
+  if (!r.width || !r.height || !w || !h) return null;
+  const scale = Math.min(r.width / w, r.height / h);
+  let x = (ev.clientX - r.left - (r.width - w * scale) / 2) / scale;
+  let y = (ev.clientY - r.top - (r.height - h * scale) / 2) / scale;
+  if (!Number.isFinite(x + y)) return null;
+  if (clamp) {
+    x = Math.min(w - 1, Math.max(0, x));
+    y = Math.min(h - 1, Math.max(0, y));
+  } else if (x < 0 || x >= w || y < 0 || y >= h) {
+    return null;
+  }
+  return { x: Math.floor(x), y: Math.floor(y), w, h, px: ev.clientX, py: ev.clientY, t: performance.now(), id: ev.pointerId };
 }
 $('screenVideo').addEventListener('pointerdown', ev => {
-  if (!leases.screen.active) return;
-  const pt = videoPoint(ev);
+  if (!leases.screen.ready || !ev.isPrimary || ev.button !== 0) return;
+  const pt = videoPoint(ev, false);
   if (!pt) return;
+  ev.preventDefault();
   dragStart = pt;
-  ev.currentTarget.setPointerCapture?.(ev.pointerId);
+  try { ev.currentTarget.setPointerCapture(ev.pointerId); } catch {}
 });
+$('screenVideo').addEventListener('pointercancel', () => { dragStart = null; });
 $('screenVideo').addEventListener('pointerup', async ev => {
-  if (!dragStart || !leases.screen.active) return;
-  const end = videoPoint(ev) || dragStart;
   const start = dragStart;
   dragStart = null;
-  const dist = Math.hypot(end.x - start.x, end.y - start.y);
+  if (!start || !leases.screen.ready || start.id !== ev.pointerId) return;
+  const end = videoPoint(ev, true);
+  if (!end || start.w !== end.w || start.h !== end.h) return;
+  if (leases.screen.touchPending) {
+    showTouchFeedback('上一条操作仍在等待响应…');
+    return;
+  }
+  leases.screen.touchPending = true;
+  showTouchFeedback('正在发送操作…');
+  const reqCtrl = new AbortController();
+  const timer = setTimeout(() => reqCtrl.abort(), 5000);
+  const pxDist = Math.hypot(ev.clientX - start.px, ev.clientY - start.py);
   try {
-    if (dist < 14) {
-      await api(`/api/devices/${currentDeviceId}/touch`, {
-        method: 'POST', body: JSON.stringify({ op: 'tap', x: start.x, y: start.y, width: start.w, height: start.h }),
-      });
-    } else {
-      await api(`/api/devices/${currentDeviceId}/touch`, {
-        method: 'POST', body: JSON.stringify({
-          op: 'swipe', x: start.x, y: start.y, x2: end.x, y2: end.y,
-          width: start.w, height: start.h, duration: Math.max(80, Math.min(600, end.t - start.t)),
-        }),
-      });
-    }
-  } catch (e) { toast(e.message); }
+    const payload = pxDist < 12
+      ? { op: 'tap', x: start.x, y: start.y, width: start.w, height: start.h }
+      : { op: 'swipe', x: start.x, y: start.y, x2: end.x, y2: end.y, width: start.w, height: start.h, duration: Math.max(80, Math.min(600, Math.round(performance.now() - start.t))) };
+    await api(`/api/devices/${encodeURIComponent(currentDeviceId)}/touch`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal: reqCtrl.signal,
+    });
+    showTouchFeedback('操作已送达', true);
+  } catch (e) {
+    const msg = reqCtrl.signal.aborted ? '操作响应超时（未重发），请查看画面后再试' : e.message;
+    showTouchFeedback(msg, true);
+    toast(msg);
+  } finally {
+    clearTimeout(timer);
+    leases.screen.touchPending = false;
+  }
 });
 
 // Keys, Status, Clipboard
