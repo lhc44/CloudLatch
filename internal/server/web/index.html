@@ -520,7 +520,7 @@
       <div class="pill-group" id="opsTabs">
         <button class="pill-btn active" data-ops="devices">设备与票据</button>
         <button class="pill-btn" data-ops="visitors">访客审批 <span id="pendingCount"></span></button>
-        <button class="pill-btn" data-ops="cli">外部 ADB 接入</button>
+        <button class="pill-btn" data-ops="cli">ADB 与 MCP</button>
         <button class="pill-btn" data-ops="policy">风控与断流</button>
       </div>
     </div>
@@ -541,8 +541,56 @@
       <div class="list-stack" id="visitorList"></div>
     </div>
 
-    <!-- Ops C: External ADB CLI -->
+    <!-- Ops C: External ADB CLI & Remote MCP Server -->
     <div id="ops-cli" class="hidden" style="margin-top:14px;display:flex;flex-direction:column;gap:12px;">
+      <!-- Remote MCP Server Control Card -->
+      <div class="sub-card">
+        <div class="switch-row" style="flex-wrap:wrap;gap:10px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <strong>远程 MCP 伺服器（Streamable HTTP · 适配网页 Gemini / Claude / Cursor）</strong>
+            <span class="badge" id="mcpStateBadge">已关闭</span>
+          </div>
+          <div class="switch" id="mcpEnabledSwitch" role="switch" aria-checked="false"></div>
+        </div>
+        <div class="meta-line">开启后，网页版 Gemini 等支持远程 MCP URL 的 AI 无需安装 CLI/ADB，填入下方网址即可直接截屏、读 UI 树、点击、滑动手机。</div>
+
+        <div class="switch-row" style="padding-top:6px;border-top:1px solid var(--well-border);">
+          <div>
+            <div style="font-size:13px;font-weight:600;">允许 MCP 执行自定义 Shell（<code>phone_shell</code>）</div>
+            <div class="meta-line">默认关闭（仅开放截屏/UI树/点按/滑动/按键）；开启后 AI 可执行任意 adb shell 命令</div>
+          </div>
+          <div class="switch" id="mcpShellSwitch" role="switch" aria-checked="false"></div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:4px;">
+          <div class="meta-line">① MCP 伺服器網址（URL 内置密钥 · 适合只让填网址的网页 Gemini）：</div>
+          <div class="code-box">
+            <span id="mcpUrlWithToken">-</span>
+            <button class="btn btn-sm btn-primary" onclick="copyText(document.getElementById('mcpUrlWithToken').textContent)">复制网址</button>
+          </div>
+          <div class="meta-line">② 标准 Bearer 模式（支持自定义 Authorization: Bearer Header 的客户端）：</div>
+          <div class="code-box">
+            <span id="mcpUrlBase">-</span>
+            <div style="display:flex;gap:6px;flex-shrink:0;">
+              <button class="btn btn-sm" onclick="copyText(document.getElementById('mcpUrlBase').textContent)">复制 URL</button>
+              <button class="btn btn-sm btn-sky" id="copyMcpTokenBtn">复制 Token</button>
+              <button class="btn btn-sm btn-danger" id="rotateMcpTokenBtn">重置 Token</button>
+            </div>
+          </div>
+        </div>
+
+        <div style="margin-top:6px;padding-top:8px;border-top:1px solid var(--well-border);">
+          <div class="sub-title" style="margin-bottom:6px;">
+            <span>最近 MCP 调用日志（纯内存滚动保留 50 条 · 零占盘）</span>
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-sm" onclick="refreshState()">刷新</button>
+              <button class="btn btn-sm" id="clearMcpLogsBtn">清空</button>
+            </div>
+          </div>
+          <div id="mcpLogList" style="display:flex;flex-direction:column;gap:6px;max-height:220px;overflow-y:auto;"></div>
+        </div>
+      </div>
+
       <div class="sub-card">
         <div class="sub-title" style="flex-wrap:wrap;gap:8px;">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -629,7 +677,7 @@
 
 <script>
 const $ = id => document.getElementById(id);
-let state = { devices: [], visitors: [], active_adb_sessions: [], settings: {}, capabilities: {}, downloads: [] };
+let state = { devices: [], visitors: [], active_adb_sessions: [], mcp_logs: [], settings: {}, capabilities: {}, downloads: [] };
 const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 let currentDeviceId = lsGet('cl_device') || '';
@@ -900,10 +948,36 @@ function renderAll() {
   $('setPublicUrl').value = cfg.public_url || location.origin;
   $('setLanServer').value = cfg.lan_server || '';
 
-  const pubUrl = cfg.public_url || location.origin;
+  const pubUrl = (cfg.public_url || location.origin).replace(/\/+$/, '');
   const idleSec = cfg.adb_idle_timeout_sec || 60;
   $('cliCmdText').textContent = `cloudlatch-cli -server ${pubUrl} -device ${currentDeviceId || '<设备ID>'} -listen 127.0.0.1:15555`;
   $('aiPromptBox').value = buildAIPrompt(pubUrl, currentDeviceId || '<设备ID>', idleSec);
+
+  // Render MCP controls & rolling logs
+  const mcpOn = !!cfg.mcp_enabled;
+  const mcpShell = !!cfg.mcp_allow_shell;
+  const mcpTok = cfg.mcp_token || '';
+  $('mcpEnabledSwitch').classList.toggle('on', mcpOn);
+  $('mcpShellSwitch').classList.toggle('on', mcpShell);
+  $('mcpStateBadge').className = mcpOn ? 'badge online' : 'badge';
+  $('mcpStateBadge').textContent = mcpOn ? (mcpShell ? '运行中 (含 Shell)' : '运行中 (安全模式)') : '已关闭';
+  $('mcpUrlBase').textContent = `${pubUrl}/mcp`;
+  $('mcpUrlWithToken').textContent = mcpTok ? `${pubUrl}/mcp/${mcpTok}` : `${pubUrl}/mcp/<未初始化>`;
+
+  const mlogs = state.mcp_logs || [];
+  $('mcpLogList').innerHTML = mlogs.length ? mlogs.map(l => {
+    const dt = new Date((l.time || 0) * 1000);
+    const ts = `${String(dt.getHours()).padStart(2,'0')}:${String(dt.getMinutes()).padStart(2,'0')}:${String(dt.getSeconds()).padStart(2,'0')}`;
+    return `<div class="list-item" style="padding:7px 10px;">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span class="meta-line">${ts}</span>
+        <span class="badge ${l.ok ? 'online' : 'danger'}">${escHtml(l.tool)}</span>
+        ${l.device_id ? `<span class="meta-line">${escHtml(l.device_id)}</span>` : ''}
+        <span class="meta-line">${escHtml(l.summary || '')}</span>
+      </div>
+      <span class="meta-line">${l.duration_ms || 0}ms · ${escHtml(l.remote_ip || '')}</span>
+    </div>`;
+  }).join('') : '<div class="meta-line">暂无 MCP 调用记录</div>';
 
   // Render downloads
   const dls = state.downloads || [];
@@ -979,6 +1053,72 @@ function renderAll() {
 
 $('copyAiPromptBtn').addEventListener('click', () => {
   copyText($('aiPromptBox').value);
+});
+
+$('copyMcpTokenBtn').addEventListener('click', () => {
+  const tok = state.settings?.mcp_token || '';
+  if (!tok) { toast('MCP Token 未初始化'); return; }
+  copyText(tok);
+});
+
+$('mcpEnabledSwitch').addEventListener('click', async () => {
+  const next = !state.settings?.mcp_enabled;
+  const ok = await confirmAction({
+    title: next ? '开启远程 MCP 伺服器？' : '关闭远程 MCP 伺服器？',
+    desc: next
+      ? '开启后，持有 MCP 密钥网址或 Bearer Token 的 AI（如网页版 Gemini）可通过 /mcp 直接调用本机手机控制工具。'
+      : '关闭后，所有外部 MCP 请求将被立即拒绝（返回 403）。',
+    okText: next ? '确认开启' : '确认关闭',
+    danger: !next,
+  });
+  if (!ok) return;
+  try {
+    await api('/api/settings', { method: 'POST', body: JSON.stringify({ mcp_enabled: next }) });
+    toast(next ? '已开启远程 MCP 伺服器' : '已关闭远程 MCP 伺服器');
+    await refreshState();
+  } catch (e) { toast(e.message); }
+});
+
+$('mcpShellSwitch').addEventListener('click', async () => {
+  const next = !state.settings?.mcp_allow_shell;
+  const ok = await confirmAction({
+    title: next ? '允许 MCP 执行自定义 Shell？' : '关闭 MCP Shell 权限？',
+    desc: next
+      ? '开启后，连入 MCP 的 AI 将可以调用 phone_shell 执行任意 adb shell 命令。请仅在信任该 AI 客户端时开启。'
+      : '关闭后，AI 仅能使用截屏、UI 树、点按、滑动与基础按键，无法执行自定义 Shell。',
+    okText: next ? '确认允许' : '确认关闭',
+    danger: next,
+  });
+  if (!ok) return;
+  try {
+    await api('/api/settings', { method: 'POST', body: JSON.stringify({ mcp_allow_shell: next }) });
+    toast(next ? '已允许 MCP 执行 Shell' : '已关闭 MCP Shell 权限');
+    await refreshState();
+  } catch (e) { toast(e.message); }
+});
+
+$('rotateMcpTokenBtn').addEventListener('click', async () => {
+  const ok = await confirmAction({
+    title: '重置 MCP 密钥 Token？',
+    desc: '重置后旧的 MCP 网址和 Bearer Token 将立即失效，所有已配置的 AI 客户端需更新为新网址。',
+    okText: '确认重置',
+    danger: true,
+    delaySec: 2,
+  });
+  if (!ok) return;
+  try {
+    await api('/api/mcp/rotate-token', { method: 'POST' });
+    toast('已生成新的 MCP Token，旧密钥已作废');
+    await refreshState();
+  } catch (e) { toast(e.message); }
+});
+
+$('clearMcpLogsBtn').addEventListener('click', async () => {
+  try {
+    await api('/api/mcp/clear-logs', { method: 'POST' });
+    toast('已清空 MCP 调用日志');
+    await refreshState();
+  } catch (e) { toast(e.message); }
 });
 
 function buildAIPrompt(pubUrl, devId, idleSec) {

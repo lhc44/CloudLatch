@@ -220,6 +220,32 @@ func (m *Manager) SendKey(deviceID, key string) error {
 	return err
 }
 
+func (m *Manager) ExecShell(deviceID string, timeout time.Duration, command string) (string, error) {
+	serial, err := m.EnsureConnected(deviceID)
+	if err != nil {
+		return "", err
+	}
+	return m.runADB(timeout, serial, "shell", command)
+}
+
+func (m *Manager) ExecRaw(deviceID string, timeout time.Duration, args ...string) ([]byte, error) {
+	serial, err := m.EnsureConnected(deviceID)
+	if err != nil {
+		return nil, err
+	}
+	base := m.BaseArgs(serial)
+	full := append(base[1:], args...)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, base[0], full...)
+	cmd.Env = m.Env()
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("adb %v failed: %w", args, err)
+	}
+	return out, nil
+}
+
 var (
 	reLevel   = regexp.MustCompile(`level:\s*(\d+)`)
 	reTemp    = regexp.MustCompile(`temperature:\s*(\d+)`)

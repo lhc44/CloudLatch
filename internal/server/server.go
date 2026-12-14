@@ -21,6 +21,7 @@ import (
 	"github.com/lhc44/CloudLatch/internal/adb"
 	"github.com/lhc44/CloudLatch/internal/auth"
 	"github.com/lhc44/CloudLatch/internal/fmp4"
+	"github.com/lhc44/CloudLatch/internal/mcp"
 	"github.com/lhc44/CloudLatch/internal/proto"
 	"github.com/lhc44/CloudLatch/internal/scrcpy"
 	"github.com/lhc44/CloudLatch/internal/store"
@@ -55,6 +56,7 @@ type Server struct {
 	Auth        *auth.Manager
 	Hub         *tunnel.Hub
 	ADB         *adb.Manager
+	MCP         *mcp.Server
 	DataDir     string
 	ScrcpyJar   string
 
@@ -83,6 +85,14 @@ func New(st *store.Store, authMode, dataDir, adbBin string, adbPort int, scrcpyJ
 	s.ADB = adb.NewManager(adbBin, adbPort, dataDir, scrcpyJar, st, s.Hub, func(kind string, payload any) {
 		s.broadcast(kind, payload)
 	})
+	s.MCP = mcp.New(st, s.Hub, s.ADB)
+	if st.Settings().MCPToken == "" {
+		_ = st.UpdateSettings(func(cfg *store.Settings) {
+			if cfg.MCPToken == "" {
+				cfg.MCPToken = store.RandomHex(16)
+			}
+		})
+	}
 	go s.leaseWatchdog()
 	return s
 }
@@ -197,6 +207,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/login", s.handleLogin)
 	mux.HandleFunc("/api/logout", s.handleLogout)
 
+	// Remote MCP Streamable HTTP endpoint (bypass browser SSO cookie; uses MCP enable switch + Bearer/Path token)
+	mux.Handle("/mcp", s.MCP)
+	mux.Handle("/mcp/", s.MCP)
+
 	// Protected API & Stream endpoints
 	mux.HandleFunc("/api/state", s.requireAuth(s.handleState))
 	mux.HandleFunc("/api/events", s.requireAuth(s.handleSSE))
@@ -204,6 +218,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/devices/", s.requireAuth(s.handleDeviceAction))
 	mux.HandleFunc("/api/visitors/", s.requireAuth(s.handleVisitorAction))
 	mux.HandleFunc("/api/settings", s.requireAuth(s.handleSettings))
+	mux.HandleFunc("/api/mcp/rotate-token", s.requireAuth(s.handleMCPRotateToken))
+	mux.HandleFunc("/api/mcp/clear-logs", s.requireAuth(s.handleMCPClearLogs))
 	mux.HandleFunc("/api/lease/heartbeat", s.requireAuth(s.handleLeaseHeartbeat))
 	mux.HandleFunc("/api/lease/stop", s.requireAuth(s.handleLeaseStop))
 	mux.HandleFunc("/stream/", s.requireAuth(s.handleStream))
@@ -374,12 +390,16 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		"devices":             views,
 		"visitors":            visitors,
 		"active_adb_sessions": activeSessions,
+		"mcp_logs":            s.MCP.ListLogs(),
 		"settings": map[string]any{
 			"adb_idle_timeout_sec": cfg.ADBIdleTimeoutSec,
 			"web_bg_cutoff_sec":    cfg.WebBgCutoffSec,
 			"web_fg_cap_min":       cfg.WebFgCapMin,
 			"public_url":           pubURL,
 			"lan_server":           cfg.LANServer,
+			"mcp_enabled":          cfg.MCPEnabled,
+			"mcp_allow_shell":      cfg.MCPAllowShell,
+			"mcp_token":            cfg.MCPToken,
 		},
 		"capabilities": map[string]any{
 			"adb_ready":        s.ADB.ADBAvailable(),
@@ -711,6 +731,8 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		WebFgCapMin       *int    `json:"web_fg_cap_min"`
 		PublicURL         *string `json:"public_url"`
 		LANServer         *string `json:"lan_server"`
+		MCPEnabled        *bool   `json:"mcp_enabled"`
+		MCPAllowShell     *bool   `json:"mcp_allow_shell"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "参数错误"})
@@ -732,7 +754,39 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		if req.LANServer != nil {
 			st.LANServer = strings.TrimRight(strings.TrimSpace(*req.LANServer), "/")
 		}
+		if req.MCPEnabled != nil {
+			st.MCPEnabled = *req.MCPEnabled
+			if st.MCPEnabled && st.MCPToken == "" {
+				st.MCPToken = store.RandomHex(16)
+			}
+		}
+		if req.MCPAllowShell != nil {
+			st.MCPAllowShell = *req.MCPAllowShell
+		}
 	})
+	s.broadcast("state", nil)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleMCPRotateToken(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	newToken := store.RandomHex(16)
+	_ = s.Store.UpdateSettings(func(st *store.Settings) {
+		st.MCPToken = newToken
+	})
+	s.broadcast("state", nil)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mcp_token": newToken})
+}
+
+func (s *Server) handleMCPClearLogs(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+	s.MCP.ClearLogs()
 	s.broadcast("state", nil)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
