@@ -29,6 +29,7 @@ const (
 
 type CallLog struct {
 	Time       int64  `json:"time"`
+	KeyName    string `json:"key_name,omitempty"`
 	Tool       string `json:"tool"`
 	DeviceID   string `json:"device_id,omitempty"`
 	Summary    string `json:"summary,omitempty"`
@@ -90,14 +91,10 @@ func writeCORS(w http.ResponseWriter) {
 	w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id")
 }
 
-func (m *Server) authorize(r *http.Request) (bool, string) {
+func (m *Server) authorize(r *http.Request) (*store.MCPKey, string) {
 	cfg := m.Store.Settings()
 	if !cfg.MCPEnabled {
-		return false, "MCP 服务未开启"
-	}
-	expected := strings.TrimSpace(cfg.MCPToken)
-	if expected == "" {
-		return false, "MCP Token 未初始化"
+		return nil, "MCP 服务未开启"
 	}
 
 	var supplied string
@@ -116,11 +113,21 @@ func (m *Server) authorize(r *http.Request) (bool, string) {
 	if supplied == "" {
 		supplied = strings.TrimSpace(r.URL.Query().Get("token"))
 	}
-
-	if supplied == "" || subtle.ConstantTimeCompare([]byte(supplied), []byte(expected)) != 1 {
-		return false, "MCP 鉴权失败（Token 无效）"
+	if supplied == "" {
+		return nil, "MCP 鉴权失败（缺少 Token）"
 	}
-	return true, ""
+
+	keys := m.Store.ListMCPKeys()
+	for i := range keys {
+		k := keys[i]
+		if k.Token != "" && subtle.ConstantTimeCompare([]byte(supplied), []byte(k.Token)) == 1 {
+			if k.Disabled {
+				return nil, "该 MCP 密钥已被禁用"
+			}
+			return &k, ""
+		}
+	}
+	return nil, "MCP 鉴权失败（Token 无效或已删除）"
 }
 
 type rpcRequest struct {
@@ -165,10 +172,11 @@ func (m *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if ok, msg := m.authorize(r); !ok {
+	key, msg := m.authorize(r)
+	if key == nil {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		code := http.StatusUnauthorized
-		if msg == "MCP 服务未开启" {
+		if msg == "MCP 服务未开启" || msg == "该 MCP 密钥已被禁用" {
 			code = http.StatusForbidden
 		}
 		w.WriteHeader(code)
@@ -239,7 +247,7 @@ func (m *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeRPC(w, http.StatusOK, rpcResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,
-			Result:  map[string]any{"tools": m.toolDefinitions()},
+			Result:  map[string]any{"tools": m.toolDefinitions(key.AllowShell)},
 		})
 
 	case "tools/call":
@@ -256,9 +264,11 @@ func (m *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		started := time.Now()
-		res, devID, summary, ok := m.callTool(p.Name, p.Arguments)
+		res, devID, summary, ok := m.callTool(key, p.Name, p.Arguments)
+		m.Store.TouchMCPKeyUsed(key.ID)
 		m.appendLog(CallLog{
 			Time:       started.Unix(),
+			KeyName:    key.Name,
 			Tool:       p.Name,
 			DeviceID:   devID,
 			Summary:    summary,
@@ -281,7 +291,7 @@ func (m *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (m *Server) toolDefinitions() []map[string]any {
+func (m *Server) toolDefinitions(allowShell bool) []map[string]any {
 	tools := []map[string]any{
 		{
 			"name":        "list_devices",
@@ -361,7 +371,7 @@ func (m *Server) toolDefinitions() []map[string]any {
 			},
 		},
 	}
-	if m.Store.Settings().MCPAllowShell {
+	if allowShell {
 		tools = append(tools, map[string]any{
 			"name":        "phone_shell",
 			"description": "Execute a custom adb shell command on the Android device (output capped at 8KB, 15s timeout).",
@@ -446,7 +456,7 @@ var mcpKeyMap = map[string]string{
 	"vol_down": "KEYCODE_VOLUME_DOWN",
 }
 
-func (m *Server) callTool(name string, args map[string]any) (map[string]any, string, string, bool) {
+func (m *Server) callTool(key *store.MCPKey, name string, args map[string]any) (map[string]any, string, string, bool) {
 	if name == "list_devices" {
 		devs := m.Store.ListDevices()
 		var rows []map[string]any
@@ -563,8 +573,8 @@ func (m *Server) callTool(name string, args map[string]any) (map[string]any, str
 		return textResult("OK: key "+key, false), devID, "key=" + key, true
 
 	case "phone_shell":
-		if !m.Store.Settings().MCPAllowShell {
-			return textResult("phone_shell 未开启（请在 CloudLatch 网页开启「允许 MCP 执行 Shell」）", true), devID, "shell disabled", false
+		if !key.AllowShell {
+			return textResult("当前 MCP 密钥未开启 phone_shell 权限（请在 CloudLatch 网页为该密钥开启 Shell）", true), devID, "shell disabled", false
 		}
 		cmdStr := argStr(args, "command")
 		if cmdStr == "" {

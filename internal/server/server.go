@@ -86,13 +86,6 @@ func New(st *store.Store, authMode, dataDir, adbBin string, adbPort int, scrcpyJ
 		s.broadcast(kind, payload)
 	})
 	s.MCP = mcp.New(st, s.Hub, s.ADB)
-	if st.Settings().MCPToken == "" {
-		_ = st.UpdateSettings(func(cfg *store.Settings) {
-			if cfg.MCPToken == "" {
-				cfg.MCPToken = store.RandomHex(16)
-			}
-		})
-	}
 	go s.leaseWatchdog()
 	return s
 }
@@ -218,7 +211,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/devices/", s.requireAuth(s.handleDeviceAction))
 	mux.HandleFunc("/api/visitors/", s.requireAuth(s.handleVisitorAction))
 	mux.HandleFunc("/api/settings", s.requireAuth(s.handleSettings))
-	mux.HandleFunc("/api/mcp/rotate-token", s.requireAuth(s.handleMCPRotateToken))
+	mux.HandleFunc("/api/mcp/keys", s.requireAuth(s.handleMCPKeys))
+	mux.HandleFunc("/api/mcp/keys/", s.requireAuth(s.handleMCPKeyAction))
 	mux.HandleFunc("/api/mcp/clear-logs", s.requireAuth(s.handleMCPClearLogs))
 	mux.HandleFunc("/api/lease/heartbeat", s.requireAuth(s.handleLeaseHeartbeat))
 	mux.HandleFunc("/api/lease/stop", s.requireAuth(s.handleLeaseStop))
@@ -390,6 +384,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		"devices":             views,
 		"visitors":            visitors,
 		"active_adb_sessions": activeSessions,
+		"mcp_keys":            s.Store.ListMCPKeys(),
 		"mcp_logs":            s.MCP.ListLogs(),
 		"settings": map[string]any{
 			"adb_idle_timeout_sec": cfg.ADBIdleTimeoutSec,
@@ -398,8 +393,6 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 			"public_url":           pubURL,
 			"lan_server":           cfg.LANServer,
 			"mcp_enabled":          cfg.MCPEnabled,
-			"mcp_allow_shell":      cfg.MCPAllowShell,
-			"mcp_token":            cfg.MCPToken,
 		},
 		"capabilities": map[string]any{
 			"adb_ready":        s.ADB.ADBAvailable(),
@@ -768,17 +761,115 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (s *Server) handleMCPRotateToken(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleMCPKeys(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		writeJSON(w, http.StatusOK, s.Store.ListMCPKeys())
+		return
+	}
 	if r.Method != http.MethodPost {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 		return
 	}
-	newToken := store.RandomHex(16)
-	_ = s.Store.UpdateSettings(func(st *store.Settings) {
-		st.MCPToken = newToken
-	})
+	var req struct {
+		Name       string `json:"name"`
+		AllowShell bool   `json:"allow_shell"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	k, err := s.Store.CreateMCPKey(req.Name, req.AllowShell)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
 	s.broadcast("state", nil)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mcp_token": newToken})
+	writeJSON(w, http.StatusCreated, k)
+}
+
+func (s *Server) handleMCPKeyAction(w http.ResponseWriter, r *http.Request) {
+	rest := strings.TrimPrefix(r.URL.Path, "/api/mcp/keys/")
+	parts := strings.Split(strings.Trim(rest, "/"), "/")
+	if len(parts) == 0 || parts[0] == "" {
+		http.NotFound(w, r)
+		return
+	}
+	id := parts[0]
+	action := ""
+	if len(parts) > 1 {
+		action = parts[1]
+	}
+
+	if r.Method == http.MethodDelete && action == "" {
+		if err := s.Store.DeleteMCPKey(id); err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "MCP 密钥不存在"})
+			return
+		}
+		s.broadcast("state", nil)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+
+	switch action {
+	case "toggle":
+		var req struct {
+			Disabled *bool `json:"disabled"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		k, err := s.Store.UpdateMCPKey(id, func(mk *store.MCPKey) {
+			if req.Disabled != nil {
+				mk.Disabled = *req.Disabled
+			} else {
+				mk.Disabled = !mk.Disabled
+			}
+		})
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "MCP 密钥不存在"})
+			return
+		}
+		s.broadcast("state", nil)
+		writeJSON(w, http.StatusOK, k)
+
+	case "shell":
+		var req struct {
+			AllowShell *bool `json:"allow_shell"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		k, err := s.Store.UpdateMCPKey(id, func(mk *store.MCPKey) {
+			if req.AllowShell != nil {
+				mk.AllowShell = *req.AllowShell
+			} else {
+				mk.AllowShell = !mk.AllowShell
+			}
+		})
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "MCP 密钥不存在"})
+			return
+		}
+		s.broadcast("state", nil)
+		writeJSON(w, http.StatusOK, k)
+
+	case "rename":
+		var req struct {
+			Name string `json:"name"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		name := strings.TrimSpace(req.Name)
+		if name == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "名称不能为空"})
+			return
+		}
+		if len([]rune(name)) > 48 {
+			name = string([]rune(name)[:48])
+		}
+		k, err := s.Store.UpdateMCPKey(id, func(mk *store.MCPKey) { mk.Name = name })
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "MCP 密钥不存在"})
+			return
+		}
+		s.broadcast("state", nil)
+		writeJSON(w, http.StatusOK, k)
+
+	default:
+		http.NotFound(w, r)
+	}
 }
 
 func (s *Server) handleMCPClearLogs(w http.ResponseWriter, r *http.Request) {

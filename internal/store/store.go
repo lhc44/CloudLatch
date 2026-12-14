@@ -58,9 +58,20 @@ type Settings struct {
 	CookieSecret      string `json:"cookie_secret,omitempty"`
 }
 
+type MCPKey struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Token      string `json:"token"`
+	AllowShell bool   `json:"allow_shell,omitempty"`
+	Disabled   bool   `json:"disabled,omitempty"`
+	CreatedAt  int64  `json:"created_at"`
+	LastUsedAt int64  `json:"last_used_at,omitempty"`
+}
+
 type persistedData struct {
 	Devices  map[string]*Device  `json:"devices"`
 	Visitors map[string]*Visitor `json:"visitors"`
+	MCPKeys  map[string]*MCPKey  `json:"mcp_keys,omitempty"`
 	Settings Settings            `json:"settings"`
 }
 
@@ -85,6 +96,7 @@ func Open(path string) (*Store, error) {
 		data: persistedData{
 			Devices:  map[string]*Device{},
 			Visitors: map[string]*Visitor{},
+			MCPKeys:  map[string]*MCPKey{},
 			Settings: Settings{
 				ADBIdleTimeoutSec: 60,
 				WebBgCutoffSec:    15,
@@ -100,6 +112,9 @@ func Open(path string) (*Store, error) {
 		}
 		if s.data.Visitors == nil {
 			s.data.Visitors = map[string]*Visitor{}
+		}
+		if s.data.MCPKeys == nil {
+			s.data.MCPKeys = map[string]*MCPKey{}
 		}
 	}
 	if s.data.Settings.ADBIdleTimeoutSec <= 0 {
@@ -313,4 +328,72 @@ func (s *Store) DeleteVisitor(id string) error {
 		}
 	}
 	return ErrNotFound
+}
+
+func (s *Store) ListMCPKeys() []MCPKey {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]MCPKey, 0, len(s.data.MCPKeys))
+	for _, k := range s.data.MCPKeys {
+		out = append(out, *k)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt > out[j].CreatedAt })
+	return out
+}
+
+func (s *Store) CreateMCPKey(name string, allowShell bool) (MCPKey, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = "MCP-" + RandomHex(2)
+	}
+	if len([]rune(name)) > 48 {
+		name = string([]rune(name)[:48])
+	}
+	k := &MCPKey{
+		ID:         RandomHex(6),
+		Name:       name,
+		Token:      RandomHex(16),
+		AllowShell: allowShell,
+		CreatedAt:  time.Now().Unix(),
+	}
+	s.data.MCPKeys[k.ID] = k
+	if err := s.saveLocked(); err != nil {
+		return MCPKey{}, err
+	}
+	return *k, nil
+}
+
+func (s *Store) UpdateMCPKey(id string, fn func(*MCPKey)) (MCPKey, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k, ok := s.data.MCPKeys[id]
+	if !ok {
+		return MCPKey{}, ErrNotFound
+	}
+	fn(k)
+	if err := s.saveLocked(); err != nil {
+		return MCPKey{}, err
+	}
+	return *k, nil
+}
+
+func (s *Store) DeleteMCPKey(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.data.MCPKeys[id]; !ok {
+		return ErrNotFound
+	}
+	delete(s.data.MCPKeys, id)
+	return s.saveLocked()
+}
+
+func (s *Store) TouchMCPKeyUsed(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if k, ok := s.data.MCPKeys[id]; ok {
+		k.LastUsedAt = time.Now().Unix()
+		_ = s.saveLocked()
+	}
 }
