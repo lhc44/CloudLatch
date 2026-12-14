@@ -169,6 +169,9 @@ func TestEndToEndAgentAndADBApproval(t *testing.T) {
 	if string(echoed) != string(payload) {
 		t.Fatalf("expected %q, got %q", payload, echoed)
 	}
+	_ = ws2.Close()
+	srv.Hub.Disconnect(dev.ID)
+	time.Sleep(40 * time.Millisecond)
 }
 
 func TestSettingsSerialization(t *testing.T) {
