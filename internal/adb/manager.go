@@ -63,8 +63,9 @@ type Manager struct {
 	Hub         *tunnel.Hub
 	OnEvent     func(kind string, payload any)
 
-	mu             sync.Mutex
-	activeSessions map[string]*ActiveADBSession
+	mu              sync.Mutex
+	activeSessions  map[string]*ActiveADBSession
+	connectedSerial map[string]string
 }
 
 func NewManager(adbBin string, adbPort int, dataDir, scrcpyJar string, st *store.Store, hub *tunnel.Hub, onEvent func(string, any)) *Manager {
@@ -87,7 +88,8 @@ func NewManager(adbBin string, adbPort int, dataDir, scrcpyJar string, st *store
 		Store:          st,
 		Hub:            hub,
 		OnEvent:        onEvent,
-		activeSessions: map[string]*ActiveADBSession{},
+		activeSessions:  map[string]*ActiveADBSession{},
+		connectedSerial: map[string]string{},
 	}
 }
 
@@ -147,6 +149,12 @@ func (m *Manager) EnsureConnected(deviceID string) (string, error) {
 		return "", err
 	}
 	serial := sess.LoopbackAddr
+	m.mu.Lock()
+	cached := m.connectedSerial[deviceID]
+	m.mu.Unlock()
+	if cached == serial {
+		return serial, nil
+	}
 	out, err := m.runADB(8*time.Second, "", "connect", serial)
 	if err != nil {
 		return "", err
@@ -154,13 +162,29 @@ func (m *Manager) EnsureConnected(deviceID string) (string, error) {
 	if strings.Contains(out, "failed") || strings.Contains(out, "refused") {
 		return "", fmt.Errorf("无法连接手机 ADB: %s", strings.TrimSpace(out))
 	}
+	m.mu.Lock()
+	m.connectedSerial[deviceID] = serial
+	m.mu.Unlock()
 	return serial, nil
+}
+
+func (m *Manager) invalidateSerial(deviceID string) {
+	m.mu.Lock()
+	delete(m.connectedSerial, deviceID)
+	m.mu.Unlock()
 }
 
 func (m *Manager) DisconnectADB(serial string) {
 	if serial == "" {
 		return
 	}
+	m.mu.Lock()
+	for k, v := range m.connectedSerial {
+		if v == serial {
+			delete(m.connectedSerial, k)
+		}
+	}
+	m.mu.Unlock()
 	_, _ = m.runADB(3*time.Second, "", "disconnect", serial)
 }
 
@@ -179,6 +203,7 @@ func (m *Manager) ReauthDevice(deviceID string) (bool, string, error) {
 		return false, "", err
 	}
 	serial := sess.LoopbackAddr
+	m.invalidateSerial(deviceID)
 	_, _ = m.runADB(4*time.Second, "", "disconnect")
 	_, _ = m.runADB(4*time.Second, "", "kill-server")
 	_, _ = m.runADB(6*time.Second, "", "start-server")
@@ -225,7 +250,11 @@ func (m *Manager) ExecShell(deviceID string, timeout time.Duration, command stri
 	if err != nil {
 		return "", err
 	}
-	return m.runADB(timeout, serial, "shell", command)
+	out, err := m.runADB(timeout, serial, "shell", command)
+	if err != nil {
+		m.invalidateSerial(deviceID)
+	}
+	return out, err
 }
 
 func (m *Manager) ExecRaw(deviceID string, timeout time.Duration, args ...string) ([]byte, error) {
@@ -241,6 +270,7 @@ func (m *Manager) ExecRaw(deviceID string, timeout time.Duration, args ...string
 	cmd.Env = m.Env()
 	out, err := cmd.Output()
 	if err != nil {
+		m.invalidateSerial(deviceID)
 		return nil, fmt.Errorf("adb %v failed: %w", args, err)
 	}
 	return out, nil

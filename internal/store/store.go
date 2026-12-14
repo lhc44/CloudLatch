@@ -59,13 +59,14 @@ type Settings struct {
 }
 
 type MCPKey struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Token      string `json:"token"`
-	AllowShell bool   `json:"allow_shell,omitempty"`
-	Disabled   bool   `json:"disabled,omitempty"`
-	CreatedAt  int64  `json:"created_at"`
-	LastUsedAt int64  `json:"last_used_at,omitempty"`
+	ID             string   `json:"id"`
+	Name           string   `json:"name"`
+	Token          string   `json:"token"`
+	AllowShell     bool     `json:"allow_shell,omitempty"`
+	Disabled       bool     `json:"disabled,omitempty"`
+	AllowedDevices []string `json:"allowed_devices,omitempty"` // empty = all devices
+	CreatedAt      int64    `json:"created_at"`
+	LastUsedAt     int64    `json:"last_used_at,omitempty"`
 }
 
 type persistedData struct {
@@ -341,7 +342,20 @@ func (s *Store) ListMCPKeys() []MCPKey {
 	return out
 }
 
-func (s *Store) CreateMCPKey(name string, allowShell bool) (MCPKey, error) {
+func CleanDeviceList(in []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, id := range in {
+		id = strings.TrimSpace(id)
+		if id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func (s *Store) CreateMCPKey(name string, allowShell bool, allowedDevices []string) (MCPKey, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	name = strings.TrimSpace(name)
@@ -352,11 +366,12 @@ func (s *Store) CreateMCPKey(name string, allowShell bool) (MCPKey, error) {
 		name = string([]rune(name)[:48])
 	}
 	k := &MCPKey{
-		ID:         RandomHex(6),
-		Name:       name,
-		Token:      RandomHex(16),
-		AllowShell: allowShell,
-		CreatedAt:  time.Now().Unix(),
+		ID:             RandomHex(6),
+		Name:           name,
+		Token:          RandomHex(16),
+		AllowShell:     allowShell,
+		AllowedDevices: CleanDeviceList(allowedDevices),
+		CreatedAt:      time.Now().Unix(),
 	}
 	s.data.MCPKeys[k.ID] = k
 	if err := s.saveLocked(); err != nil {

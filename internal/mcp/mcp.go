@@ -415,13 +415,31 @@ func argInt(args map[string]any, key string, def int) int {
 	return def
 }
 
-func (m *Server) resolveDeviceID(raw string) (string, error) {
+func keyAllowsDevice(key *store.MCPKey, deviceID string) bool {
+	if key == nil || len(key.AllowedDevices) == 0 {
+		return true
+	}
+	for _, id := range key.AllowedDevices {
+		if id == deviceID {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Server) resolveDeviceID(key *store.MCPKey, raw string) (string, error) {
 	if raw != "" {
+		if !keyAllowsDevice(key, raw) {
+			return "", fmt.Errorf("当前 MCP 密钥无权访问设备 %s", raw)
+		}
 		return raw, nil
 	}
 	devs := m.Store.ListDevices()
 	var online []string
 	for _, d := range devs {
+		if !keyAllowsDevice(key, d.ID) {
+			continue
+		}
 		if m.Hub.Status(d.ID).Online {
 			online = append(online, d.ID)
 		}
@@ -430,9 +448,9 @@ func (m *Server) resolveDeviceID(raw string) (string, error) {
 		return online[0], nil
 	}
 	if len(online) == 0 {
-		return "", fmt.Errorf("当前没有在线设备")
+		return "", fmt.Errorf("当前没有已授权的在线设备")
 	}
-	return "", fmt.Errorf("有多台在线设备 (%s)，请指定 device_id", strings.Join(online, ", "))
+	return "", fmt.Errorf("有多台已授权在线设备 (%s)，请指定 device_id", strings.Join(online, ", "))
 }
 
 func textResult(msg string, isErr bool) map[string]any {
@@ -461,6 +479,9 @@ func (m *Server) callTool(key *store.MCPKey, name string, args map[string]any) (
 		devs := m.Store.ListDevices()
 		var rows []map[string]any
 		for _, d := range devs {
+			if !keyAllowsDevice(key, d.ID) {
+				continue
+			}
 			info := m.Hub.Status(d.ID)
 			rows = append(rows, map[string]any{
 				"id":              d.ID,
@@ -476,7 +497,7 @@ func (m *Server) callTool(key *store.MCPKey, name string, args map[string]any) (
 		return textResult(string(b), false), "", fmt.Sprintf("%d devices", len(rows)), true
 	}
 
-	devID, err := m.resolveDeviceID(argStr(args, "device_id"))
+	devID, err := m.resolveDeviceID(key, argStr(args, "device_id"))
 	if err != nil {
 		return textResult(err.Error(), true), "", err.Error(), false
 	}
@@ -523,7 +544,7 @@ func (m *Server) callTool(key *store.MCPKey, name string, args map[string]any) (
 		}, devID, summary, true
 
 	case "phone_ui_tree":
-		xmlOut, err := m.ADB.ExecShell(devID, 15*time.Second, "uiautomator dump /data/local/tmp/cl_ui.xml >/dev/null 2>&1 && cat /data/local/tmp/cl_ui.xml && rm -f /data/local/tmp/cl_ui.xml")
+		xmlOut, err := m.ADB.ExecShell(devID, 15*time.Second, "uiautomator dump --compressed /data/local/tmp/cl_ui.xml >/dev/null 2>&1 && cat /data/local/tmp/cl_ui.xml && rm -f /data/local/tmp/cl_ui.xml")
 		if err != nil {
 			return textResult("获取 UI 树失败: "+err.Error(), true), devID, err.Error(), false
 		}
@@ -613,11 +634,38 @@ func downscaleImage(src image.Image, maxW int) image.Image {
 		nh = 1
 	}
 	dst := image.NewRGBA(image.Rect(0, 0, nw, nh))
-	for y := 0; y < nh; y++ {
-		sy := b.Min.Y + y*h/nh
-		for x := 0; x < nw; x++ {
-			sx := b.Min.X + x*w/nw
-			dst.Set(x, y, src.At(sx, sy))
+	switch s := src.(type) {
+	case *image.NRGBA:
+		for y := 0; y < nh; y++ {
+			sy := b.Min.Y + y*h/nh
+			sRow := (sy - s.Rect.Min.Y) * s.Stride
+			dRow := y * dst.Stride
+			for x := 0; x < nw; x++ {
+				sx := b.Min.X + x*w/nw
+				si := sRow + (sx-s.Rect.Min.X)*4
+				di := dRow + x*4
+				copy(dst.Pix[di:di+4], s.Pix[si:si+4])
+			}
+		}
+	case *image.RGBA:
+		for y := 0; y < nh; y++ {
+			sy := b.Min.Y + y*h/nh
+			sRow := (sy - s.Rect.Min.Y) * s.Stride
+			dRow := y * dst.Stride
+			for x := 0; x < nw; x++ {
+				sx := b.Min.X + x*w/nw
+				si := sRow + (sx-s.Rect.Min.X)*4
+				di := dRow + x*4
+				copy(dst.Pix[di:di+4], s.Pix[si:si+4])
+			}
+		}
+	default:
+		for y := 0; y < nh; y++ {
+			sy := b.Min.Y + y*h/nh
+			for x := 0; x < nw; x++ {
+				sx := b.Min.X + x*w/nw
+				dst.Set(x, y, src.At(sx, sy))
+			}
 		}
 	}
 	return dst

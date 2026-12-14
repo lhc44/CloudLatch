@@ -590,6 +590,7 @@
           <input type="text" id="newMcpKeyName" placeholder="用途名称（如 网页版 Gemini / Cursor）" style="flex:1;min-width:180px;" />
           <button class="btn btn-primary" id="addMcpKeyBtn">生成独立 MCP 地址</button>
         </div>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;" id="newMcpDevices"></div>
         <div class="list-stack" id="mcpKeyList"></div>
       </div>
 
@@ -648,6 +649,19 @@
     <div class="meta-line" id="loginDesc">请输入管理员密码继续访问远程安卓工作台</div>
     <input type="password" id="loginPass" placeholder="管理员密码（至少 6 位）" />
     <button class="btn btn-primary" id="loginSubmit">进入工作台</button>
+  </div>
+</div>
+
+<!-- MCP Device Scope Modal -->
+<div class="modal-backdrop hidden" id="mcpDevicesModal">
+  <div class="modal-box" style="max-width:420px;">
+    <div style="font-size:17px;font-weight:700;" id="mcpDevModalTitle">设置授权设备</div>
+    <div class="meta-line">勾选允许该 MCP 地址控制的手机；全部不勾选表示允许控制全部设备（保存后立即热生效，无需换网址）。</div>
+    <div id="mcpDevModalList" style="display:flex;flex-direction:column;gap:8px;max-height:240px;overflow-y:auto;"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+      <button class="btn" id="mcpDevCancel">取消</button>
+      <button class="btn btn-primary" id="mcpDevSave">保存生效</button>
+    </div>
   </div>
 </div>
 
@@ -950,9 +964,23 @@ function renderAll() {
   $('mcpStateBadge').className = mcpOn ? 'badge online' : 'badge';
   $('mcpStateBadge').textContent = mcpOn ? `已开启 (${mkeys.length} 个地址)` : '已关闭';
 
+  // Render create-form device selector (preserve checked state across refreshes)
+  const prevChecked = new Set(Array.from(document.querySelectorAll('#newMcpDevices input[type="checkbox"]:checked')).map(i => i.value));
+  $('newMcpDevices').innerHTML = devs.length
+    ? `<span class="meta-line">授权手机（不勾选=全部）:</span>` + devs.map(d =>
+        `<label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;">
+          <input type="checkbox" value="${escHtml(d.id)}" ${prevChecked.has(d.id) ? 'checked' : ''} style="accent-color:var(--emerald);" />
+          <span>${escHtml(d.name)}</span>
+        </label>`
+      ).join('')
+    : '';
+
   $('mcpKeyList').innerHTML = mkeys.length ? mkeys.map(k => {
     const fullUrl = `${pubUrl}/mcp/${k.token}`;
     const lastUsed = k.last_used_at ? new Date(k.last_used_at * 1000).toLocaleString() : '尚未使用';
+    const scopeLabel = (k.allowed_devices && k.allowed_devices.length)
+      ? `仅: ${k.allowed_devices.join(', ')}`
+      : '全部设备';
     return `
       <div class="list-item" style="flex-direction:column;align-items:stretch;gap:8px;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
@@ -960,11 +988,13 @@ function renderAll() {
             <strong>${escHtml(k.name)}</strong>
             <span class="badge ${k.disabled ? 'warn' : 'online'}">${k.disabled ? '已禁用' : '启用中'}</span>
             <span class="badge ${k.allow_shell ? 'danger' : 'sky'}">${k.allow_shell ? '含 Shell' : '安全模式'}</span>
+            <span class="badge">${escHtml(scopeLabel)}</span>
             <span class="meta-line">最近使用: ${escHtml(lastUsed)}</span>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button class="btn btn-sm btn-primary" onclick="copyText('${fullUrl.replace(/'/g, "\\'")}')">复制 MCP 网址</button>
             <button class="btn btn-sm" onclick="copyText('${k.token.replace(/'/g, "\\'")}')">复制 Token</button>
+            <button class="btn btn-sm btn-sky" onclick="editMcpKeyDevices('${k.id}')">授权设备</button>
             <button class="btn btn-sm" onclick="renameMcpKey('${k.id}')">重命名</button>
             <button class="btn btn-sm" onclick="toggleMcpKeyShell('${k.id}', ${!k.allow_shell})">${k.allow_shell ? '关 Shell' : '开 Shell'}</button>
             <button class="btn btn-sm" onclick="toggleMcpKeyDisabled('${k.id}', ${!k.disabled})">${k.disabled ? '启用' : '禁用'}</button>
@@ -1089,10 +1119,47 @@ $('mcpEnabledSwitch').addEventListener('click', async () => {
 
 $('addMcpKeyBtn').addEventListener('click', async () => {
   const name = $('newMcpKeyName').value.trim();
+  const allowed_devices = Array.from(document.querySelectorAll('#newMcpDevices input[type="checkbox"]:checked')).map(i => i.value);
   try {
-    await api('/api/mcp/keys', { method: 'POST', body: JSON.stringify({ name, allow_shell: false }) });
+    await api('/api/mcp/keys', { method: 'POST', body: JSON.stringify({ name, allow_shell: false, allowed_devices }) });
     $('newMcpKeyName').value = '';
+    document.querySelectorAll('#newMcpDevices input[type="checkbox"]').forEach(i => { i.checked = false; });
     toast('已签发新的独立 MCP 地址');
+    await refreshState();
+  } catch (e) { toast(e.message); }
+});
+
+let editingMcpKeyId = null;
+function editMcpKeyDevices(id) {
+  const k = (state.mcp_keys || []).find(x => x.id === id);
+  if (!k) return;
+  editingMcpKeyId = id;
+  const devs = state.devices || [];
+  const cur = new Set(k.allowed_devices || []);
+  $('mcpDevModalTitle').textContent = `调整「${k.name}」授权设备`;
+  $('mcpDevModalList').innerHTML = devs.length ? devs.map(d =>
+    `<label class="list-item" style="padding:9px 12px;cursor:pointer;justify-content:flex-start;gap:10px;">
+      <input type="checkbox" value="${escHtml(d.id)}" ${cur.has(d.id) ? 'checked' : ''} style="accent-color:var(--emerald);width:16px;height:16px;" />
+      <strong>${escHtml(d.name)}</strong>
+      <span class="meta-line">${escHtml(d.id)}</span>
+      <span class="badge ${d.online ? 'online' : ''}">${d.online ? '在线' : '离线'}</span>
+    </label>`
+  ).join('') : '<div class="meta-line">暂无已添加设备</div>';
+  $('mcpDevicesModal').classList.remove('hidden');
+}
+$('mcpDevCancel').addEventListener('click', () => { editingMcpKeyId = null; $('mcpDevicesModal').classList.add('hidden'); });
+$('mcpDevicesModal').addEventListener('click', e => { if (e.target === $('mcpDevicesModal')) { editingMcpKeyId = null; $('mcpDevicesModal').classList.add('hidden'); } });
+$('mcpDevSave').addEventListener('click', async () => {
+  if (!editingMcpKeyId) return;
+  const allowed_devices = Array.from(document.querySelectorAll('#mcpDevModalList input[type="checkbox"]:checked')).map(i => i.value);
+  try {
+    await api(`/api/mcp/keys/${encodeURIComponent(editingMcpKeyId)}/devices`, {
+      method: 'POST',
+      body: JSON.stringify({ allowed_devices }),
+    });
+    editingMcpKeyId = null;
+    $('mcpDevicesModal').classList.add('hidden');
+    toast(allowed_devices.length ? `已限定仅控制: ${allowed_devices.join(', ')}` : '已设为允许控制全部设备');
     await refreshState();
   } catch (e) { toast(e.message); }
 });

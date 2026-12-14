@@ -771,11 +771,12 @@ func (s *Server) handleMCPKeys(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name       string `json:"name"`
-		AllowShell bool   `json:"allow_shell"`
+		Name           string   `json:"name"`
+		AllowShell     bool     `json:"allow_shell"`
+		AllowedDevices []string `json:"allowed_devices"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
-	k, err := s.Store.CreateMCPKey(req.Name, req.AllowShell)
+	k, err := s.Store.CreateMCPKey(req.Name, req.AllowShell, req.AllowedDevices)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -839,6 +840,20 @@ func (s *Server) handleMCPKeyAction(w http.ResponseWriter, r *http.Request) {
 				mk.AllowShell = !mk.AllowShell
 			}
 		})
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "MCP 密钥不存在"})
+			return
+		}
+		s.broadcast("state", nil)
+		writeJSON(w, http.StatusOK, k)
+
+	case "devices":
+		var req struct {
+			AllowedDevices []string `json:"allowed_devices"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		clean := store.CleanDeviceList(req.AllowedDevices)
+		k, err := s.Store.UpdateMCPKey(id, func(mk *store.MCPKey) { mk.AllowedDevices = clean })
 		if err != nil {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "MCP 密钥不存在"})
 			return
