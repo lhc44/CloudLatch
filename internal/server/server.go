@@ -356,9 +356,24 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	visitors := s.Store.ListVisitors()
+	aliasByKey := make(map[string]string, len(visitors))
+	for _, v := range visitors {
+		if v.Alias != "" {
+			aliasByKey[v.DeviceID+":"+v.Fingerprint] = v.Alias
+		}
+	}
+	activeSessions := s.ADB.ListActiveSessions()
+	for i := range activeSessions {
+		if al, ok := aliasByKey[activeSessions[i].DeviceID+":"+activeSessions[i].Fingerprint]; ok {
+			activeSessions[i].Alias = al
+		}
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
-		"devices":  views,
-		"visitors": s.Store.ListVisitors(),
+		"devices":             views,
+		"visitors":            visitors,
+		"active_adb_sessions": activeSessions,
 		"settings": map[string]any{
 			"adb_idle_timeout_sec": cfg.ADBIdleTimeoutSec,
 			"web_bg_cutoff_sec":    cfg.WebBgCutoffSec,
@@ -370,7 +385,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 			"adb_ready":        s.ADB.ADBAvailable(),
 			"scrcpy_ready":     scrcpy.VerifyServerJar(s.ScrcpyJar),
 			"auth_mode":        s.Auth.Mode,
-			"active_adb_count": s.ADB.ActiveCount(),
+			"active_adb_count": len(activeSessions),
 		},
 		"downloads": downloads,
 	})

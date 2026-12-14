@@ -629,7 +629,7 @@
 
 <script>
 const $ = id => document.getElementById(id);
-let state = { devices: [], visitors: [], settings: {}, capabilities: {}, downloads: [] };
+let state = { devices: [], visitors: [], active_adb_sessions: [], settings: {}, capabilities: {}, downloads: [] };
 const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 let currentDeviceId = lsGet('cl_device') || '';
@@ -854,6 +854,13 @@ async function refreshState() {
   } catch (e) { console.warn(e); }
 }
 
+function fmtDuration(startUnix) {
+  const sec = Math.max(0, Math.floor(Date.now() / 1000) - (startUnix || 0));
+  if (sec < 60) return `${sec}s`;
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return m < 60 ? `${m}m${s}s` : `${Math.floor(m / 60)}h${m % 60}m`;
+}
+
 function renderAll() {
   const devs = state.devices || [];
   if (!currentDeviceId || !devs.some(d => d.id === currentDeviceId)) {
@@ -878,7 +885,12 @@ function renderAll() {
   }
 
   const cap = state.capabilities || {};
-  $('capSummary').textContent = `ADB ${cap.adb_ready ? '✓' : '✗'} · scrcpy 4.0 ${cap.scrcpy_ready ? '✓' : '✗'} · 活跃外部 ADB: ${cap.active_adb_count || 0}`;
+  const activeSessions = state.active_adb_sessions || [];
+  const whoList = activeSessions.map(s => `${s.alias || s.hostname}@${s.device_id}(${fmtDuration(s.started_at)})`);
+  const adbSummary = activeSessions.length
+    ? `活跃外部 ADB: ${activeSessions.length} [${whoList.join(', ')}]`
+    : '活跃外部 ADB: 0';
+  $('capSummary').textContent = `ADB ${cap.adb_ready ? '✓' : '✗'} · scrcpy 4.0 ${cap.scrcpy_ready ? '✓' : '✗'} · ${adbSummary}`;
 
   const cfg = state.settings || {};
   $('screenPolicyBadge').textContent = `前台持续 · 切后台 ${cfg.web_bg_cutoff_sec || 15}s 自动断流`;
@@ -917,6 +929,7 @@ function renderAll() {
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <button class="btn btn-sm btn-primary" onclick="copyDeviceAIPrompt('${d.id}')">复制发给 AI</button>
+          <button class="btn btn-sm btn-sky" onclick="copyPhoneDeployPrompt('${d.id}')">AI 部署手机</button>
           <button class="btn btn-sm btn-sky" onclick="tryDeviceLAN('${d.id}')">探测切内网</button>
           <button class="btn btn-sm" onclick="reauthDevice('${d.id}')">重新授权 ADB</button>
           <button class="btn btn-sm btn-sky" onclick="copyText('${agentCmd.replace(/'/g, "\\'")}')">复制手机端命令</button>
@@ -927,23 +940,31 @@ function renderAll() {
       </div>`;
   }).join('') : '<div class="meta-line">还没有设备，先在上方添加一个远程设备并复制手机端命令运行。</div>';
 
-  // Render visitors
+  // Render visitors (highlight currently connected sessions)
   const vis = state.visitors || [];
+  const activeByKey = {};
+  for (const s of activeSessions) {
+    const k = `${s.device_id}:${s.fingerprint}`;
+    if (!activeByKey[k] || s.started_at < activeByKey[k].started_at) activeByKey[k] = s;
+  }
   const pending = vis.filter(v => v.status === 'pending').length;
   $('pendingCount').textContent = pending > 0 ? `(${pending})` : '';
   $('visitorList').innerHTML = vis.length ? vis.map(v => {
     const title = v.alias ? escHtml(v.alias) : escHtml(v.hostname);
     const origHost = v.alias ? `<span class="meta-line">(${escHtml(v.hostname)})</span>` : '';
+    const live = activeByKey[`${v.device_id}:${v.fingerprint}`];
+    const liveBadge = live ? `<span class="badge online">连接中 · ${fmtDuration(live.started_at)}</span>` : '';
     return `
     <div class="list-item">
       <div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <strong>${title}</strong>
           ${origHost}
+          ${liveBadge}
           <span class="badge ${v.status === 'approved' ? 'online' : v.status === 'pending' ? 'warn' : 'danger'}">${v.status}</span>
           <span class="meta-line">设备: ${escHtml(v.device_id)}</span>
         </div>
-        <div class="meta-line" style="margin-top:4px;">指纹: ${escHtml(v.fingerprint)} · IP: ${escHtml(v.remote_ip || '-')} · 模式: ${escHtml(v.mode)}</div>
+        <div class="meta-line" style="margin-top:4px;">指纹: ${escHtml(v.fingerprint)} · IP: ${escHtml((live && live.remote_ip) || v.remote_ip || '-')} · 模式: ${escHtml(v.mode)}</div>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
         <button class="btn btn-sm" onclick="renameVisitor('${v.id}')">重命名</button>
@@ -999,6 +1020,80 @@ function copyDeviceAIPrompt(devId) {
   const cfg = state.settings || {};
   const pubUrl = cfg.public_url || location.origin;
   copyText(buildAIPrompt(pubUrl, devId, cfg.adb_idle_timeout_sec || 60));
+}
+
+function buildPhoneDeployPrompt(dev, pubUrl, lanServer) {
+  const base = (pubUrl || location.origin).replace(/\/+$/, '');
+  const lan = (lanServer || '').replace(/\/+$/, '');
+  const lanFlag = lan ? ` \\\n  -lan-server "$LAN_SERVER"` : '';
+  const lanLine = lan ? `LAN_SERVER="${lan}"` : `# LAN_SERVER="http://192.168.x.x:8792"`;
+  return [
+    `# CloudLatch Root Android 手机端一键部署指引（仅下载单文件，无需克隆仓库）`,
+    ``,
+    `- 设备 ID: ${dev.id}`,
+    `- 设备名称: ${dev.name}`,
+    `- 公网网关: ${base}`,
+    ...(lan ? [`- 内网直连地址: ${lan}（在家自动优先内网，离开自动降级 Cloudflare）`] : []),
+    `- 设备 Token: ${dev.token}`,
+    ``,
+    `## 请按以下 5 步直接部署到当前 USB/ADB 连接的 Root 手机：`,
+    `1. **确认手机已通过 ADB 连接且具备 Root 权限**：`,
+    `   adb devices && adb shell "su -c id"`,
+    ``,
+    `2. **仅下载最新 ARM64 单文件二进制**（不要 git clone 整个仓库；新版已内置 Android DNS 兜底与系统 CA 根证书加载，无需安装 Magisk DNS 模块）：`,
+    `   curl -fL "https://github.com/lhc44/CloudLatch/releases/latest/download/cloudlatch-agent-android-arm64" -o cloudlatch-agent-android-arm64`,
+    ``,
+    `3. **经 /data/local/tmp/ 中转推送到手机并赋权**（普通 adb push 无权直写 /data/local/cloudlatch）：`,
+    `   adb push cloudlatch-agent-android-arm64 /data/local/tmp/cloudlatch-agent`,
+    `   adb shell "su -c 'mkdir -p /data/local/cloudlatch && mv -f /data/local/tmp/cloudlatch-agent /data/local/cloudlatch/cloudlatch-agent && chmod 0755 /data/local/cloudlatch/cloudlatch-agent'"`,
+    ``,
+    `4. **生成纯 LF 换行的 Magisk 开机自启脚本并推入 /data/adb/service.d/99-cloudlatch.sh**（Windows 务必确保 Unix LF 换行，否则 sh 会报错）：`,
+    `\`\`\`sh`,
+    `#!/system/bin/sh`,
+    `while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 2; done`,
+    `sleep 10`,
+    `SERVER_URL="${base}"`,
+    lanLine,
+    `DEVICE_ID="${dev.id}"`,
+    `DEVICE_TOKEN="${dev.token}"`,
+    `ADB_PORT="5555"`,
+    `export SSL_CERT_DIR="/system/etc/security/cacerts"`,
+    `if [ "$(getprop service.adb.tcp.port)" != "$ADB_PORT" ]; then`,
+    `  setprop service.adb.tcp.port "$ADB_PORT"`,
+    `  stop adbd`,
+    `  start adbd`,
+    `fi`,
+    `[ -w /sys/power/wake_lock ] && echo "cloudlatch_agent" > /sys/power/wake_lock 2>/dev/null`,
+    `pkill -f "/data/local/cloudlatch/cloudlatch-agent" 2>/dev/null || true`,
+    `nohup /data/local/cloudlatch/cloudlatch-agent \\`,
+    `  -server "$SERVER_URL"${lanFlag} \\`,
+    `  -device "$DEVICE_ID" \\`,
+    `  -token "$DEVICE_TOKEN" \\`,
+    `  -target "127.0.0.1:\${ADB_PORT}" >/data/local/cloudlatch/agent.log 2>&1 </dev/null &`,
+    `\`\`\``,
+    `   推送并赋权：`,
+    `   adb push 99-cloudlatch.sh /data/local/tmp/99-cloudlatch.sh`,
+    `   adb shell "su -c 'sed -i \"s/\\\\r$//\" /data/local/tmp/99-cloudlatch.sh && mv -f /data/local/tmp/99-cloudlatch.sh /data/adb/service.d/99-cloudlatch.sh && chmod 0755 /data/adb/service.d/99-cloudlatch.sh'"`,
+    ``,
+    `5. **后台拉起并校验上线日志**（加 </dev/null 防止 adbd 重启切断当前 shell）：`,
+    `   adb shell "su -c 'nohup sh /data/adb/service.d/99-cloudlatch.sh >/dev/null 2>&1 </dev/null &'"`,
+    `   等待 12 秒后检查：adb shell "su -c 'cat /data/local/cloudlatch/agent.log'"`,
+    `   看到 [agent] online (...) 即表示部署与上线全部成功！`,
+  ].join('\n');
+}
+
+async function copyPhoneDeployPrompt(devId) {
+  const dev = (state.devices || []).find(d => d.id === devId);
+  if (!dev) return;
+  const ok = await confirmAction({
+    title: `复制「${dev.name}」手机端 AI 部署提示词？`,
+    desc: '提示词包含该设备的 Token 及内嵌开机自启脚本，请仅粘贴给你本机可信的 AI 助手用于部署手机。',
+    okText: '确认复制',
+    danger: false,
+  });
+  if (!ok) return;
+  const cfg = state.settings || {};
+  copyText(buildPhoneDeployPrompt(dev, cfg.public_url || location.origin, cfg.lan_server || ''));
 }
 
 $('deviceSelect').addEventListener('change', e => {

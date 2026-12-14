@@ -39,8 +39,19 @@ type ActiveADBSession struct {
 	DeviceID    string
 	Fingerprint string
 	Hostname    string
+	RemoteIP    string
 	StartedAt   int64
 	cancel      context.CancelFunc
+}
+
+type ActiveADBSessionInfo struct {
+	ID          string `json:"id"`
+	DeviceID    string `json:"device_id"`
+	Fingerprint string `json:"fingerprint"`
+	Hostname    string `json:"hostname"`
+	Alias       string `json:"alias,omitempty"`
+	RemoteIP    string `json:"remote_ip,omitempty"`
+	StartedAt   int64  `json:"started_at"`
 }
 
 type Manager struct {
@@ -274,6 +285,23 @@ func (m *Manager) ActiveCount() int {
 	return len(m.activeSessions)
 }
 
+func (m *Manager) ListActiveSessions() []ActiveADBSessionInfo {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]ActiveADBSessionInfo, 0, len(m.activeSessions))
+	for _, s := range m.activeSessions {
+		out = append(out, ActiveADBSessionInfo{
+			ID:          s.ID,
+			DeviceID:    s.DeviceID,
+			Fingerprint: s.Fingerprint,
+			Hostname:    s.Hostname,
+			RemoteIP:    s.RemoteIP,
+			StartedAt:   s.StartedAt,
+		})
+	}
+	return out
+}
+
 // ServeADBBridge handles /ws/adb from external cloudlatch-cli over Cloudflare 443 WSS.
 // Enforces Ed25519 challenge-response, web visitor approval, and real-payload idle auto-disconnect.
 func (m *Manager) ServeADBBridge(ws *websocket.Conn, remoteIP string) {
@@ -391,6 +419,7 @@ func (m *Manager) ServeADBBridge(ws *websocket.Conn, remoteIP string) {
 		DeviceID:    hello.DeviceID,
 		Fingerprint: fp,
 		Hostname:    host,
+		RemoteIP:    remoteIP,
 		StartedAt:   time.Now().Unix(),
 		cancel:      cancel,
 	}
